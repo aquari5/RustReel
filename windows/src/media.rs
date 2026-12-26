@@ -226,8 +226,9 @@ pub fn share(
     if info.audio != audio {
         return Err("Unexpected audio track count".into());
     }
+    let mut previous_bytes = None;
     for pass in 0..2 {
-        let Some(plan) = SharePlan::new(
+        let Some(mut plan) = SharePlan::new(
             source,
             prefs.max_mb,
             info.millis,
@@ -238,7 +239,21 @@ pub fn share(
         else {
             return Ok(source.to_owned());
         };
-        transcode(source, &plan, prefs.fps, audio)?;
+        let mut fps = prefs.fps;
+        if let Some(bytes) = previous_bytes {
+            // The Windows encoder can overshoot its nominal bitrate on noisy
+            // material. Bound pixel rate on retry using the measured overshoot.
+            let fraction = (prefs.max_mb as f64 * 750_000.0 / bytes as f64).min(1.0);
+            let edge = (plan.width.max(plan.height) as f64 * fraction.sqrt()) as u32;
+            (plan.width, plan.height) = rustreel::dimensions(
+                size.0,
+                size.1,
+                edge.max(320).min(plan.width.max(plan.height)),
+            );
+            fps = fps.min(30);
+        }
+        transcode(source, &plan, fps, audio)?;
+        previous_bytes = Some(plan.pending.metadata()?.len());
         let new = inspect_movie(&plan.pending)?;
         #[cfg(test)]
         println!(
