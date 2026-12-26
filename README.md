@@ -10,13 +10,15 @@
 
 **RustReel is a local screen recorder for short clips.** Show a bug, a design change or a quick walkthrough. Record a window, stop, then paste the MP4 into a chat or issue that accepts files. RustReel keeps the recording on your computer. It has no accounts, upload service or analytics.
 
+**Desktop preview.** This branch includes the new Windows and Linux controls. The published alpha predates these changes. [Native test results and benchmarks](docs/BENCHMARKS.md) cover the preview.
+
 [Download the alpha](https://github.com/aquari5/RustReel/releases) · [Build from source](docs/BUILD.md) · [Report a bug](https://github.com/aquari5/RustReel/issues/new)
 
 ## Your first clip
 
 1. Extract the package into a writable folder and launch RustReel.
-2. Pick a source. On macOS, click **Record**. On Windows and Linux, recording starts after you confirm the system picker.
-3. Stop with the recording controls or **Ctrl + Shift + R**. On Linux, restore the window first.
+2. Select **Display**, **Window** or **Region**. Choose a source, then click **Record**. A desktop portal may first request permission to share the source.
+3. Stop with the recording controls or **Ctrl + Shift + R**. On Wayland, set a global shortcut under **•••** where supported, or restore the window and press **Stop**.
 4. Paste with **⌘V** on macOS or **Ctrl + V** on Windows and Linux. If the destination does not accept file pastes, use **Open recordings** and drag the MP4 into it.
 
 <p align="center">
@@ -30,14 +32,22 @@
 
 | Feature | macOS 15+ · Apple silicon | Windows x64 | Linux x64 |
 |---|---|---|---|
-| Capture | Display, window, region | Display or window | Sources offered by the desktop portal |
-| Audio | System and microphone, both opt-in | Video only | Video only |
-| Start and stop | Global shortcut, hold to record, menu bar | Global shortcut and system picker | Shortcut in the focused window |
-| Clipboard | File reference, optional | File reference | Optional, via wl-copy or xclip |
-| File size target | 5, 10, 25 or 50 MB | — | — |
-| Current testing | Window capture and export tested on hardware | Experimental | Experimental |
+| Capture | Display, window, region | Display, window, region | Display, window, region on X11. Wayland source availability depends on the portal |
+| Sound | System and microphone | WASAPI loopback and microphone | Default output monitor and microphone via PulseAudio or PipeWire Pulse |
+| Trigger | Toggle or hold | Toggle or hold | X11 key grab, Wayland GlobalShortcuts portal or focused window |
+| Controls | Menu bar and timer | Notification icon and timer | X11 tray if supported. Timer where it fits outside the selected area |
+| MP4 output | H.264, optional AAC | H.264, optional AAC | H.264, optional AAC |
+| File actions | Copy, play, reveal | Copy, play, reveal | Copy, play, reveal |
+| Size targets | 5, 10, 25 or 50 MB | 5, 10, 25 or 50 MB | 5, 10, 25 or 50 MB |
 
-Windows needs Windows Graphics Capture and a working H.264 encoder. Resizing the captured window ends the current clip. Linux needs Python, GTK, PipeWire, a ScreenCast portal and GStreamer. See [runtime setup and limitations](docs/BUILD.md#linux) before launching.
+## Windows and Linux
+
+- Choose **720p**, **1080p**, **1440p** or **4K**. The longest edge is capped at 1280, 1920, 2560 or 3840 pixels. Small sources keep their size, rounded down to even dimensions. Choose a 30 or 60 fps ceiling. A repeated frame adds no new visual detail.
+- System audio and microphone are separate, opt-in switches. They start off every launch. Enabling both mixes them into one stereo track. The cursor switch is independent.
+- Use **•••** for hold-to-record, floating controls and automatic copying. Choose the source before holding the shortcut. A regular click on **Record** always uses toggle mode.
+- **No limit** saves the original directly. If a clip exceeds a target, RustReel keeps it and tries to produce a full-length `.share.mp4`. Failed exports leave the clipboard untouched. **Play**, **Copy file** and **Show file** work on the last completed result.
+- Windows uses Graphics Capture, Media Foundation and the Windows transcoder. Resize or close a captured window to end that recording. Closing the idle panel keeps RustReel available in the notification area when possible. Use **Quit RustReel** to exit.
+- On Linux, use the direct X11 source list or the desktop portal. A Wayland region is drawn on a snapshot of a display you have authorized. A desktop without a global shortcut or tray may require restoring the window to stop. See [runtime setup and limitations](docs/BUILD.md).
 
 ## Recording on a Mac
 
@@ -53,11 +63,11 @@ Windows needs Windows Graphics Capture and a working H.264 encoder. Resizing the
 
 Every clip gets a new directory inside `Recordings/` next to the executable or Mac app. A `.partial.mp4` suffix means the recording did not finish. Recovery is not guaranteed. Keep the drive connected until saving and pasting are complete.
 
-Clipboard operations point to the local file. Other apps with clipboard access may see the reference. Review the clip before sending it, especially when recording system audio. On macOS, quality and shortcut preferences are saved in `RustReel.json` beside the app.
+Clipboard operations point to the local file. Other apps with clipboard access may see the reference. Review the clip before sending it, especially when recording system audio. Quality, size, cursor, shortcut mode, floating controls and auto-copy preferences are stored in `RustReel.json` beside the app. Audio opt-ins and selected sources are never saved.
 
 ## Development
 
-The [Rust core](src/lib.rs) manages recording state, filenames, MP4 structure checks and export budgets. The [Mac app](macos/) uses SwiftUI, AppKit, ScreenCaptureKit and AVFoundation. The [Windows app](windows/) uses Rust, Win32 and windows-capture. The [Linux launcher](linux/) runs an embedded Python adapter for GTK, the ScreenCast portal and GStreamer.
+The [Rust core](src/lib.rs) manages recording state, filenames, MP4 structure checks and export budgets. The [Mac app](macos/) uses SwiftUI, AppKit, ScreenCaptureKit and AVFoundation. The [Windows app](windows/) uses Rust, Win32 and windows-capture. The [Linux launcher](linux/) runs an embedded Python adapter for GTK, X11, desktop portals and GStreamer.
 
 See the [build guide](docs/BUILD.md) and [test notes](docs/TESTING.md). For bug reports, include the OS, desktop environment, capture source, steps and expected result. Please use synthetic examples and remove private information.
 

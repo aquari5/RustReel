@@ -18,7 +18,7 @@ bash scripts/export-test.sh
 
 The test shows a small animated window twice. Its capture filter checks both process ID and window ID. It uses no microphone or system audio, leaves the clipboard alone and writes test data to `.local/`. The script exercises both shortcut modes through the controller, decodes the clips, checks timestamps and tests export on generated video with AAC audio.
 
-## Example alpha run
+## macOS alpha reference
 
 The macOS window test recorded a synthetic 1920 × 1080 animation for about 2.2 seconds at each frame rate setting. The two output files contained 66 and 121 frames. Both decoded successfully. Capture is variable frame rate.
 
@@ -29,12 +29,45 @@ The macOS window test recorded a synthetic 1920 × 1080 animation for about 2.2 
 
 The 440 kB target is test-only. Compression is lossy. These examples verify file size, duration, frame count and audio track presence. They do not measure visual fidelity or performance relative to other recorders.
 
-## Manual test matrix
+## Windows and Linux preview
+
+[Desktop checks](../.github/workflows/desktop.yml) runs the Windows and Linux preview tests on disposable x64 hosts. [Benchmark results](BENCHMARKS.md) include frame counts, timings, file sizes, CPU and memory. No real desktop or microphone samples are committed or uploaded.
+
+### Windows
+
+The native tests create an opaque animated test window, capture the window and an interior region, then close the MP4s and parse their movie headers. A second test feeds generated BGRA frames and PCM into the same Media Foundation sink and exercises the 5 MB target. An independent FFmpeg decoder checks motion, upper and lower color markers, audio duration and both test tones. A PowerShell test launches the shipping executable and exercises its controls, drag selection, preferences and file clipboard.
+
+```powershell
+cargo test --locked --manifest-path windows/Cargo.toml
+```
+
+The default command omits desktop capture. Use the branch workflow for the interactive Windows tests. The synthetic media-only test can also run separately on a Windows machine with Media Foundation.
+
+```powershell
+cargo test --release --locked --manifest-path windows/Cargo.toml native_media -- --ignored --nocapture
+```
+
+### Linux
+
+In a disposable Ubuntu session, install the packages from [Build](BUILD.md#linux) and the extra packages from the Linux job. The harness creates a private Xvfb screen, Openbox session, PulseAudio devices, D-Bus session and X clipboard. It records a moving window, validates all four audio combinations and uses a high-detail pattern to exercise actual re-encoding. An application started in the test harness uses the same embedded adapter and Rust IPC as the shipping client.
+
+```sh
+RUSTREEL_BENCH=1 bash scripts/test-linux-desktop.sh
+```
+
+The script writes JSON lines to `.local/desktop-tests/Linux/measurements.jsonl`. Its working directories and test media live under `.local/`. X11 is tested by the hosted Linux job. The Wayland test runs separately inside a disposable graphical VM. Set up an isolated 1280 × 720 Sway session, the ScreenCast portal, a moving video test source, and the same two virtual audio sources used in the X11 script. Use the virtual display in the picker. The desktop test uses a real file clipboard and a real portal grant, so run it only in the dedicated test session.
+
+```sh
+RUSTREEL_TEST_DESKTOP=1 RUSTREEL_BENCH=1 cargo test --release --locked \
+  --manifest-path linux/Cargo.toml desktop -- --ignored --nocapture
+```
+
+## Remaining hardware and compatibility checks
 
 - Verify prompts on first launch, cancellation, permission denial and retry.
 - Capture a moving test window. Stop by button and then by shortcut. Play the entire result, paste into a file-aware application and check the recorded boundaries.
 - On macOS, test displays with different scaling, audio sources separately and together, the recording controls, hold-to-record mode and an export too large for the requested limit.
 - On Windows, test closing or resizing the selected window and launching with the shortcut already in use.
-- On Linux, test GNOME and KDE with a live portal, including cancellation, interrupted streams and missing clipboard helpers.
+- On Linux, test GNOME and KDE with a live GlobalShortcuts portal, including remapping, cancellation, interrupted streams and missing clipboard helpers.
 
-Live audio capture, recording other applications, physical keyboard shortcuts and destination-specific paste behavior still require hands-on verification. Windows and Linux runtime tests are outstanding.
+Virtual audio endpoints validate routing on Linux. Windows CI validates mixing, PCM input, AAC output and error handling without a physical WASAPI device. Hardware-specific capture, actual microphone permission prompts, a physical keyboard and pasting into individual third-party applications still need hands-on verification.

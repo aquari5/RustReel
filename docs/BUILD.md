@@ -24,28 +24,35 @@ Use a Windows x64 machine with the MSVC Rust toolchain, Visual Studio C++ Build 
 ./dist/Windows/RustReel.exe
 ```
 
-The build creates a license inventory from verified crate archives. Keep `THIRD-PARTY.txt` with the executable when redistributing it. Windows 11 is the preferred test environment. The alpha is unsigned. The picker requires Windows Graphics Capture, Direct3D 11 and an available H.264 encoder.
+The build creates a license inventory from verified crate archives. Keep `THIRD-PARTY.txt` with the executable when redistributing it. The executable is unsigned. The MSVC build needs the x64 Visual C++ runtime (VCRUNTIME140.dll). Use Windows 11 x64 with Direct3D 11, Windows Graphics Capture, H.264 and AAC support. On Windows N editions install the Media Feature Pack. A Windows Media Foundation encoder and a WinRT transcoder must be available. The app does not require FFmpeg.
+
+The panel lists monitors and visible application windows. For **Region**, choose a display and click **Select…**. Drag in either direction, or press Escape to cancel. Selections stay on one monitor. Hold mode uses the registered Ctrl + Shift + R shortcut. If another application owns that shortcut, use the buttons. The floating panel appears only if Windows accepts its capture exclusion. Windows controls microphone access in Settings. The system audio switch records the default playback endpoint.
 
 ## Linux
 
-The executable starts a Python 3 process with the GTK adapter embedded in the binary. Install PyGObject, GTK 3, GStreamer with PipeWire, x264, h264parse and mp4mux, plus a working ScreenCast portal for your desktop. For example, on Ubuntu with GNOME, the relevant packages are listed below.
+The executable contains a GTK 3 adapter executed by `python3 -I -B`. Use a Python installation with the system PyGObject, Cairo and GStreamer bindings on its search path. These Ubuntu packages cover capture, H.264, AAC, share export and file copying.
 
 ```sh
-sudo apt install python3-gi python3-gst-1.0 gir1.2-gtk-3.0 gir1.2-gstreamer-1.0 \
-  pipewire xdg-desktop-portal xdg-desktop-portal-gnome gstreamer1.0-pipewire \
+sudo apt install python3-gi python3-gi-cairo python3-gst-1.0 gir1.2-gtk-3.0 gir1.2-gstreamer-1.0 \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-  gstreamer1.0-plugins-ugly wl-clipboard
+  gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire gstreamer1.0-x \
+  pipewire xdg-desktop-portal pulseaudio-utils x11-utils xclip wl-clipboard
 ```
 
-On KDE, use the KDE portal backend. For X11 clipboard support, use `xclip`. Clipboard helpers are optional. The portal must offer screen capture in the current session. There is no direct X11 fallback.
+- **Wayland** needs a ScreenCast portal backend for the active desktop, such as `xdg-desktop-portal-gnome`, `xdg-desktop-portal-kde` or `xdg-desktop-portal-wlr`. A portal controls which sources and cursor options are available. If a request is denied, RustReel ends that attempt. On a headless Sway test desktop, Sway 1.12 with xdg-desktop-portal-wlr 0.9.0 completed the tests. The older Pixman combination failed to negotiate a source. See the [upstream issue](https://github.com/emersion/xdg-desktop-portal-wlr/issues/289).
+- **Wayland shortcuts** use the GlobalShortcuts portal when available. Choose **••• → Set global shortcut…** to bind a shortcut. Otherwise use the focused controls. Complete the portal picker before holding the shortcut. The ready state keeps the user-approved stream open until you cancel with Escape or finish recording. Video is written only while recording.
+- **X11** uses `ximagesrc` and the window manager's client list. Keep the chosen window visible, unobstructed and at its original size. The window manager must support the client list for window selection. For a portal instead, enable **Use system picker**. The X11 tray icon depends on a compatible panel.
+- **Audio** uses a running PulseAudio or PipeWire Pulse server. Confirm `pactl get-default-sink` and `pactl get-default-source` report the desired devices. The output monitor must appear in `pactl list short sources`. A monitor cannot be used as the microphone. Both controls default to off.
+- **Controls** are minimized for capture. The floating timer is shown for an isolated Wayland window or where it fits outside the X11 source. Full display recording on one screen uses the taskbar, the registered shortcut or the restored window. A compositor can restrict placement and minimization. Keep controls outside the frame.
+- **Clipboard** uses `wl-copy` on Wayland or `xclip` on X11. Destinations must accept a file URI list. **Show file** opens the containing folder if the file manager cannot select a file.
 
 ```sh
 bash scripts/linux.sh
 ./dist/Linux/rustreel
 ```
 
-The recorder uses software H.264 encoding. After choosing a source the window minimizes. Restore it to stop recording. If launching from a file manager fails, run the executable in a terminal to see missing dependencies. Check that the volume allows execution.
+The Linux encoder uses x264 in software. Launching from a terminal displays any missing dependency errors. Check that the volume permits execution. See [testing](TESTING.md) to reproduce the measurements.
 
 ## CI packages
 
-[Build](../.github/workflows/build.yml) runs on pushes to main, version tags, pull requests and manual dispatch. The jobs build on native hosted runners with read-only repository access. Unpack the Actions artifact and the archive inside it. Linux archives preserve executable permissions. CI does not start a screen recording or simulate user consent.
+[Build](../.github/workflows/build.yml) builds macOS, Windows and Linux on main, version tags, pull requests and manual dispatch. The separate [Desktop checks](../.github/workflows/desktop.yml) workflow exercises the preview on disposable Windows and Ubuntu runners. It retains only the test builds and dependency notices for one day. It never uploads synthetic recordings or publishes a release.
