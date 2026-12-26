@@ -93,6 +93,16 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
         log("Sources", [s[0] for s in ui.sources])
         assert ui.sources, ui.status.get_text()
         ui.source.set_active(0)
+    if mode == 2 and not wayland:
+        # Keep the entire moving fixture inside the crop. A fixed desktop
+        # quadrant can contain no animation, depending on WM placement.
+        clients = x11_sources(ui.window, 1)
+        assert clients, "Missing animation window"
+        window = clients[0][2]
+        left, top = window.get_origin()[-2:]
+        w, h = window.get_width(), window.get_height()
+        assert w >= 320 and h >= 180, (w, h)
+        log("Cropping fixture", clients[0][0], left, top, w, h)
     if mode == 2 or wayland:
         ui.choose.clicked()
         if mode == 2:
@@ -106,8 +116,11 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
             else:
                 origin = ui.picker.area.get_window().get_origin()
                 x, y = origin[-2:]
-                shortcut("mousemove", str(x+int(bounds[0]/2)), str(y+int(bounds[1]/2)),
-                         "mousedown", "1", "mousemove", str(x), str(y), "mouseup", "1")
+                sx, sy = [a / b for a, b in zip(bounds, ui.picker.original)]
+                x1, y1 = x + round(left * sx), y + round(top * sy)
+                x2, y2 = x + round((left+w) * sx), y + round((top+h) * sy)
+                shortcut("mousemove", str(x2), str(y2), "mousedown", "1",
+                         "mousemove", str(x1), str(y1), "mouseup", "1")
         until(lambda: ui.state == "ready", 15, "Source unavailable")
     wait(.15)
     start = time.monotonic()
@@ -120,6 +133,8 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
     ready = time.monotonic()
     partial = ui.file
     size = ui.size
+    if mode == 2 and not wayland:
+        assert abs(size[0]-w) <= 3 and abs(size[1]-h) <= 3, (size, w, h)
     if expected:
         assert size == expected, (size, expected)
     first = time.process_time()
