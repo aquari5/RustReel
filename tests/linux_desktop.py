@@ -92,7 +92,7 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
     if not wayland and mode == 1:
         log("Sources", [s[0] for s in ui.sources])
         assert ui.sources, ui.status.get_text()
-        ui.source.set_active(0)
+        ui.select_source(0)
     if mode == 2 and not wayland:
         # Keep the entire moving fixture inside the crop. A fixed desktop
         # quadrant can contain no animation, depending on WM placement.
@@ -180,6 +180,48 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
     return stats
 
 
+def toolbar_snapshot(widget, filename):
+    # GTK draws this widget tree only. There are no desktop pixels here.
+    import cairo
+    wait(.22)
+    width, height = widget.get_allocated_width(), widget.get_allocated_height()
+    log("Layout", filename, width, height)
+    canvas = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+    widget.draw(cairo.Context(canvas))
+    canvas.write_to_png(str(ROOT.parent / (filename + ".png")))
+    return width, height
+
+
+def exercise_toolbar():
+    assert not ui.details.get_visible()
+    width, height = toolbar_snapshot(ui.body, "linux")
+    assert height <= 76 and width <= 720, (width, height)
+    ui.mic.clicked()
+    assert ui.mic.get_active()
+    ui.audio.clicked()
+    assert ui.audio.get_active()
+    ui.body.get_style_context().add_class("dark")
+    toolbar_snapshot(ui.body, "linux-dark")
+    ui.audio.clicked()
+    ui.mic.clicked()
+    apply_palette(ui.body)
+    ui.settings.clicked()
+    wait(.3)
+    assert ui.options_popover.get_visible()
+    toolbar_snapshot(ui.options_popover, "linux-options")
+    ui.settings.clicked()
+    wait(.25)
+    assert not ui.options_popover.get_visible()
+    ui.choose.clicked()
+    wait(.16)
+    assert ui.source_menu.get_visible()
+    ui.source_menu.get_children()[0].activate()
+    ui.source_menu.popdown()
+    wait(.15)
+    assert ui.source_index == 0
+    return width, height
+
+
 Gst.init(None)
 OUTPUT.write_text("", encoding="utf-8")
 ui = Desktop()
@@ -187,7 +229,15 @@ wait(.45)
 log("Desktop", ui.shortcuts.get_text(), Gst.version_string())
 assert not ui.audio.get_active() and not ui.mic.get_active()
 if ui.direct():
+    initial_size = exercise_toolbar()
     record("display", 0, 30, (False, False), copy=True)
+    assert ui.review.get_visible() and ui.details.get_visible()
+    w, h = toolbar_snapshot(ui.body, "linux-done")
+    assert h > initial_size[1]
+    ui.dismiss.clicked()
+    wait(.3)
+    assert not ui.details.get_visible()
+    assert ui.body.get_allocated_height() == initial_size[1]
     record("window", 1, 60, (True, False), hold=True)
     record("region", 2, 30, (False, True), hotkey=False)
     record("both", 0, 30, (True, True), width=1280, copy=True, expected=(1280, 720))

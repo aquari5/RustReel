@@ -16,7 +16,7 @@ repo.GLib.Variant = lambda sig, data: (sig, data)
 root = Path(__file__).resolve().parents[1]
 adapter = {"__name__": "adapter"}
 with patch.dict(sys.modules, {"gi": gi, "gi.repository": repo}), patch.object(sys, "argv", ["test", "/fake"]):
-    for name in ("media", "shortcuts", "desktop"):
+    for name in ("media", "shortcuts", "panel", "desktop"):
         file = root / "linux" / f"{name}.py"
         exec(compile(file.read_bytes(), str(file), "exec"), adapter)
 Desktop, Portal = adapter["Desktop"], adapter["Portal"]

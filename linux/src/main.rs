@@ -109,6 +109,8 @@ const ADAPTER: &str = concat!(
     "\n",
     include_str!("../shortcuts.py"),
     "\n",
+    include_str!("../panel.py"),
+    "\n",
     include_str!("../desktop.py"),
 );
 

@@ -167,76 +167,6 @@ def copy_clip(path):
         return False
 
 
-CSS = b"""
-.rr, .rr > box { background: #19191b; color: #fafafa; }
-.rr label, .rr checkbutton, .rr radiobutton { color: #f0f0f1; }
-.rr label.hint { color: #b6b6bd; font-size: 0.9em; }
-.rr button { background: #29292d; color: #eee; padding: 6px 10px;
-             border: 1px solid #414145; border-radius: 9px;
-             box-shadow: none; text-shadow: none; }
-.rr button:hover { background: #353538; }
-.rr button:checked { background: #40251b; border-color: #ff6a30; }
-.rr button:checked label { color:#ff8952; }
-.rr button.record { background: linear-gradient(110deg, #ff9046, #ff622b);
-                    border: none; font-weight: bold; padding: 12px; }
-.rr button.record label, .rr button.record { color: #18181a; }
-.rr button.record:hover { background: #ff8c56; }
-.rr button:disabled label, .rr label:disabled { color: #8d8d94; }
-.rr switch:checked { background: #ec5829; border-color:#ff733a; }
-.rr .panel { background: #242426; border: 1px solid #36363a; border-radius: 12px; padding: 9px 13px; }
-.rr check:checked { background:#ec5829; }
-"""
-
-
-def box(vertical=False, spacing=8):
-    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
-                   spacing=spacing)
-
-
-def action(title, callback, style=None):
-    item = Gtk.Button(label=title)
-    item.connect("clicked", callback)
-    if style:
-        item.get_style_context().add_class(style)
-    return item
-
-
-def combo(labels, index):
-    widget = Gtk.ComboBoxText()
-    for label in labels:
-        widget.append_text(label)
-    widget.set_active(index)
-    return widget
-
-
-def hint(text, width=48):
-    label = Gtk.Label(label=text)
-    label.set_line_wrap(True)
-    label.set_max_width_chars(width)
-    label.set_justify(Gtk.Justification.CENTER)
-    label.get_style_context().add_class("hint")
-    return label
-
-
-def flag(text, enabled):
-    widget = Gtk.CheckButton(label=text)
-    widget.set_active(enabled)
-    return widget
-
-
-def logo(widget, ctx):
-    ctx.set_source_rgb(1, .41, .18)
-    ctx.arc(16, 16, 15, 0, 6.29)
-    ctx.rectangle(16, 28, 17, 3)
-    ctx.fill()
-    ctx.set_source_rgb(.098, .098, .106)
-    for x, y in ((16, 7), (25, 14), (22, 23), (10, 23), (7, 14)):
-        ctx.arc(x, y, 3.8, 0, 6.29)
-        ctx.fill()
-    ctx.arc(16, 16, 1.6, 0, 6.29)
-    ctx.fill()
-
-
 class Desktop:
     widths, rates, caps = (1280, 1920, 2560, 3840), (30, 60), (0, 5, 10, 25, 50)
 
@@ -254,9 +184,9 @@ class Desktop:
         self.keys = Portal(self.bus, KEYS, self.key_failed)
         width, fps, mb, cursor, auto, hold, capsule = map(int, rust("OPTIONS").split())
         self.window = Gtk.Window(title="RustReel")
-        self.window.get_style_context().add_class("rr")
-        self.window.set_resizable(False)
-        self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.body = box(True, 0)
+        round_window(self.window, self.body)
+        self.window.set_title("RustReel")
         self.window.connect("delete-event", self.close)
         self.window.connect("key-press-event", self.key)
         self.window.connect("key-release-event", self.key)
@@ -265,107 +195,171 @@ class Desktop:
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        self.body = box(True, 12)
-        self.body.set_border_width(21)
-        self.body.set_size_request(405, -1)
-        self.window.add(self.body)
-        heading = box()
-        icon = Gtk.DrawingArea()
-        icon.set_size_request(34, 34)
-        icon.connect("draw", logo)
-        heading.add(icon)
-        title = Gtk.Label()
-        title.set_markup('<span size="xx-large" weight="bold">RustReel</span>')
-        heading.add(title)
-        self.settings = Gtk.MenuButton(label="•••")
-        self.settings.set_tooltip_text("Recording options")
-        heading.pack_end(self.settings, False, False, 0)
-        heading.pack_end(action("Recordings", self.folder), False, False, 0)
-        self.body.add(heading)
+        settings = Gtk.Settings.get_default()
+        for prop in ("gtk-theme-name", "gtk-application-prefer-dark-theme"):
+            settings.connect("notify::" + prop, lambda *_: GLib.idle_add(apply_palette, self.body))
+        apply_palette(self.body)
+        self.source_index = 0
+        self.details = box(True, 0)
+        self.body.add(self.details)
+        info = box(spacing=4)
+        info.set_size_request(-1, 57)
+        info.set_margin_start(20)
+        info.set_margin_end(12)
+        self.status = Gtk.Label(xalign=0)
+        self.status.set_line_wrap(True)
+        self.status.set_max_width_chars(40)
+        self.status.set_ellipsize(3)
+        self.status.set_lines(2)
+        self.status.get_style_context().add_class("status")
+        self.status.connect("notify::label", self.update_details)
+        info.pack_start(self.status, True, True, 0)
+        self.review = box(spacing=4)
+        for label, icon, callback in (("Play", "play", self.play), ("Copy file", "copy", self.copy),
+                                      ("Show file", "folder", self.reveal)):
+            self.review.add(tool(action(None, callback), icon, label))
+        self.review.add(split())
+        info.add(self.review)
+        self.dismiss = tool(action(None, self.hide_details), "dismiss", "Dismiss")
+        info.add(self.dismiss)
+        self.details.add(info)
+        self.details.add(Gtk.Separator())
+        self.details.show_all()
+        self.details.hide()
+        self.details.set_no_show_all(True)
 
+        row = box(spacing=0)
+        row.set_margin_start(6)
+        row.set_margin_end(10)
+        row.set_size_request(626, 62)
+        self.body.add(row)
+        row.add(tool(action(None, lambda *_: self.window.close()), "close", "Close panel (Esc)"))
+        row.add(split())
+        self.controls = box(spacing=0)
+        row.pack_start(self.controls, True, True, 0)
+        self.modes = []
+        for i, caption in enumerate(("Display", "Window", "Region")):
+            item = Gtk.RadioButton.new_from_widget(self.modes[0] if i else None)
+            item.set_mode(False)
+            item.connect("toggled", self.change_mode, i)
+            item.set_margin_end(2)
+            self.controls.add(tool(item, caption.lower(), caption))
+            self.modes.append(item)
+        self.choose = Gtk.Button()
+        self.source_label = arrow_button(self.choose, "", 146)
+        self.choose.connect("clicked", self.pick_source)
+        self.controls.add(self.choose)
+        self.controls.add(split())
+
+        self.audio = tool(Gtk.ToggleButton(), "sound", "System audio")
+        self.mic = tool(Gtk.ToggleButton(), "mic", "Microphone")
+        for toggle, label in ((self.audio, "System audio"), (self.mic, "Microphone")):
+            toggle.get_style_context().add_class("audio")
+            toggle.connect("toggled", self.audio_hint, label)
+            self.audio_hint(toggle, label)
+            self.controls.add(toggle)
+        self.controls.add(split())
+
+        self.settings = Gtk.MenuButton()
+        arrow_button(self.settings, "Options", 83)
+        name_control(self.settings, "Recording options")
+        self.controls.add(self.settings)
+        self.preferences(width, fps, mb, cursor, auto, hold, capsule)
+        self.button = size(action("Record", self.toggle, "primary"), 106, 42)
+        self.button.set_image(symbol(self.button, "record", 16))
+        self.button.set_always_show_image(True)
+        self.button.set_margin_start(8)
+        row.pack_end(self.button, False, False, 0)
+        self.review.hide()
+        if self.x11:
+            screen = Gdk.Display.get_default()
+            area = (screen.get_primary_monitor() or screen.get_monitor(0)).get_workarea()
+            self.window.move(area.x + max(0, (area.width - 644)//2),
+                             area.y + max(0, area.height - 100))
+        self.window.show_all()
+        self.window.set_focus(None)
+        if self.x11:
+            try:
+                self.xkey = XShortcut(self.shortcut)
+                self.key_bound("Ctrl + Shift + R")
+            except Exception:
+                self.shortcuts.set_text("Shortcut unavailable")
+        self.install_tray()
+        self.refresh()
+
+    def preferences(self, width, fps, mb, cursor, auto, hold, capsule):
         pop = Gtk.Popover.new(self.settings)
+        pop.set_position(Gtk.PositionType.TOP)
+        self.options_popover = pop
         prefs = box(True, 10)
-        prefs.set_border_width(14)
-        self.hold = flag("Hold shortcut to record", hold)
-        self.capsule = flag("Show floating controls when possible", capsule)
-        self.auto = flag("Copy file after recording", auto)
-        for widget in (self.hold, self.capsule, self.auto):
-            prefs.add(widget)
+        prefs.set_border_width(15)
+        prefs.get_style_context().add_class("rr-options")
+        prefs.set_size_request(274, -1)
+        title = Gtk.Label(xalign=0)
+        title.set_markup("<b>Recording options</b>")
+        prefs.add(title)
+        self.shortcuts = Gtk.Label(label="Ctrl + Shift + R  ·  when focused", xalign=0)
+        self.shortcuts.get_style_context().add_class("subtle")
+        self.shortcuts.set_ellipsize(3)
+        self.shortcuts.set_max_width_chars(34)
+        prefs.add(self.shortcuts)
+        prefs.add(Gtk.Separator())
+        self.quality = combo(["720p", "1080p", "1440p", "4K"], self.widths.index(width))
+        self.rate = combo(["30 fps", "60 fps"], self.rates.index(fps))
+        self.cap = combo(["No limit", "5 MB", "10 MB", "25 MB", "50 MB"], self.caps.index(mb))
+        for label, control in (("Resolution", self.quality), ("Frame rate", self.rate),
+                               ("File size limit", self.cap)):
+            row = box()
+            row.add(Gtk.Label(label=label))
+            control.set_size_request(126, -1)
+            name_control(control, label)
+            row.pack_end(control, False, False, 0)
+            prefs.add(row)
+        prefs.add(Gtk.Separator())
+        for field, label, on in (("cursor", "Show cursor", cursor), ("capsule", "Floating timer", capsule),
+                                 ("auto", "Copy after recording", auto), ("hold", "Hold shortcut to record", hold)):
+            row = box()
+            row.add(Gtk.Label(label=label))
+            switch = Gtk.Switch()
+            switch.set_active(on)
+            name_control(switch, label)
+            setattr(self, field, switch)
+            row.pack_end(switch, False, False, 0)
+            prefs.add(row)
         if self.x11:
             self.portal_choice = flag("Use system picker (PipeWire)", False)
             self.portal_choice.connect("toggled", self.refresh)
             prefs.add(self.portal_choice)
         else:
             prefs.add(action("Set global shortcut…", self.bind))
-        prefs.add(action("Quit RustReel", self.quit))
+        prefs.add(Gtk.Separator())
+        actions = box()
+        actions.add(action("Open recordings", self.folder))
+        actions.pack_end(action("Quit", self.quit), False, False, 0)
+        prefs.add(actions)
         pop.add(prefs)
         prefs.show_all()
         self.settings.set_popover(pop)
+        pop.connect("closed", lambda *_: self.save_preferences() if self.state == "idle" else None)
 
-        self.controls = box(True, 10)
-        self.body.add(self.controls)
-        modes = box()
-        modes.set_homogeneous(True)
-        self.modes = []
-        for i, caption in enumerate(("Display", "Window", "Region")):
-            item = Gtk.RadioButton.new_with_label_from_widget(self.modes[0] if i else None, caption)
-            item.set_mode(False)
-            item.set_size_request(-1, 48)
-            item.connect("toggled", self.change_mode, i)
-            modes.add(item)
-            self.modes.append(item)
-        self.controls.add(modes)
-        self.source_row = box()
-        self.source = Gtk.ComboBoxText()
-        self.source.get_cells()[0].set_property("ellipsize", 3)
-        self.source_row.pack_start(self.source, True, True, 0)
-        self.reload = action("↻", self.refresh)
-        self.reload.set_tooltip_text("Refresh displays and windows")
-        self.source_row.add(self.reload)
-        self.choose = action("Choose…", lambda *_: self.prepare(False))
-        self.source_row.add(self.choose)
-        self.controls.add(self.source_row)
-        switches = box(True, 8)
-        switches.get_style_context().add_class("panel")
-        for field, caption, enabled in (("audio", "System audio", False),
-                                        ("mic", "Microphone", False), ("cursor", "Cursor", cursor)):
-            row = box()
-            row.add(Gtk.Label(label=caption))
-            toggle = Gtk.Switch()
-            toggle.set_active(enabled)
-            row.pack_end(toggle, False, False, 0)
-            setattr(self, field, toggle)
-            switches.add(row)
-        self.controls.add(switches)
-        quality = box()
-        self.cap = combo(["No limit", "5 MB", "10 MB", "25 MB", "50 MB"], self.caps.index(mb))
-        self.quality = combo(["720p", "1080p", "1440p", "4K"], self.widths.index(width))
-        self.rate = combo(["30 fps", "60 fps"], self.rates.index(fps))
-        quality.add(hint("MP4"))
-        for item in (self.cap, self.quality, self.rate):
-            quality.pack_start(item, True, True, 0)
-        self.controls.add(quality)
-        self.status = hint("Choose a source to record.")
-        self.body.add(self.status)
-        self.shortcuts = hint("Ctrl + Shift + R    ·    when focused")
-        self.body.add(self.shortcuts)
-        self.button = action("Record", self.toggle, "record")
-        self.body.add(self.button)
-        self.review = box()
-        self.review.set_homogeneous(True)
-        for title, callback in (("Play", self.play), ("Copy file", self.copy), ("Show file", self.reveal)):
-            self.review.add(action(title, callback))
-        self.body.add(self.review)
-        self.window.show_all()
-        self.review.hide()
-        if self.x11:
-            try:
-                self.xkey = XShortcut(self.shortcut)
-                self.key_bound("Ctrl + Shift + R")
-            except Exception:
-                self.shortcuts.set_text("Shortcut unavailable   ·   use Record")
-        self.install_tray()
-        self.refresh()
+    def update_details(self, *_):
+        message = self.status.get_text()
+        self.status.set_tooltip_text(message or None)
+        show = bool(message) and self.state not in ("active", "saving")
+        self.details.set_visible(show)
+        self.review.set_visible(self.last is not None and self.state == "idle")
+        self.dismiss.set_sensitive(self.state in ("idle", "ready"))
+        if self.window.get_visible() and self.state in ('idle', 'ready'):
+            self.window.resize(1, 1)
+
+    def hide_details(self, *_):
+        if self.state == "ready":
+            self.reset()
+        else:
+            self.status.set_text("")
+
+    def audio_hint(self, button, name):
+        button.set_tooltip_text(name + (" — On" if button.get_active() else " — Off"))
 
     def install_tray(self):
         import cairo
@@ -404,27 +398,62 @@ class Desktop:
             self.mode = mode
             self.refresh()
 
-    def refresh(self, *_):
+    def refresh(self, *_, retain=False):
         direct = self.direct()
-        self.source.set_visible(direct)
-        self.reload.set_visible(direct)
-        self.choose.set_visible(not direct or self.mode == 2)
-        self.choose.set_label("Select area…" if self.mode == 2 else "Choose source…")
-        self.source.remove_all()
+        props = self.sources[self.source_index][1] if retain and self.sources else None
         self.sources = []
+        self.status.set_text("")
         if direct:
             try:
                 self.sources = x11_sources(self.window, self.mode)
-                for title, *_ in self.sources:
-                    self.source.append_text(title)
-                self.source.set_active(0)
-                if self.mode == 1:
-                    self.status.set_text("Keep the window visible and unobstructed on X11.")
             except Exception as error:
                 self.status.set_text(str(error))
-        else:
-            self.status.set_text("Choose a source first to use hold-to-record.")
+            if not self.sources and not self.status.get_text():
+                self.status.set_text("No sources found. Click the source to refresh.")
+        self.select_source(next((i for i, entry in enumerate(self.sources) if entry[1] == props), 0))
         self.button.set_sensitive(not direct or bool(self.sources))
+
+    def select_source(self, index):
+        self.source_index = index
+        if not self.direct():
+            title = ("Choose display…", "Choose window…", "Select area…")[self.mode]
+        elif not self.sources:
+            title = "Refresh"
+        elif self.mode == 2:
+            title = "Select area…"
+        else:
+            title = self.sources[index][0]
+        self.source_label.set_text(title.split("   ·   ")[0] if self.mode == 0 else title)
+        tip = self.sources[index][0] if self.sources else title
+        if self.mode == 1 and self.direct():
+            tip += " — Keep this window visible on X11"
+        name_control(self.choose, "Change source, " + title, tip)
+
+    def pick_source(self, *_):
+        if not self.direct():
+            self.prepare(False)
+            return
+        self.refresh(retain=True)
+        if not self.sources:
+            return
+        if self.mode == 2 and len(self.sources) == 1:
+            self.prepare(False)
+            return
+
+        def pick(_, i):
+            self.select_source(i)
+            if self.mode == 2:
+                self.prepare(False)
+
+        self.source_menu = Gtk.Menu()
+        for i, (title, *_) in enumerate(self.sources):
+            item = Gtk.CheckMenuItem(label=title)
+            item.set_draw_as_radio(True)
+            item.set_active(i == self.source_index)
+            item.connect("activate", pick, i)
+            self.source_menu.append(item)
+        self.source_menu.show_all()
+        self.source_menu.popup_at_widget(self.choose, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.SOUTH_WEST, None)
 
     def options(self):
         return [self.widths[self.quality.get_active()], self.rates[self.rate.get_active()],
@@ -479,6 +508,7 @@ class Desktop:
     def key_bound(self, description):
         self.global_key = True
         self.shortcuts.set_text(description + "    ·    global shortcut")
+        self.button.set_tooltip_text(description)
 
     def key_failed(self, message):
         self.keys.close()
@@ -489,6 +519,16 @@ class Desktop:
     def key(self, widget, event):
         if event.keyval == Gdk.KEY_Escape and self.state in ("selecting", "ready"):
             self.reset("Selection canceled.")
+            return True
+        if event.keyval == Gdk.KEY_Escape and self.state == "idle":
+            if self.settings.get_active():
+                self.options_popover.popdown()
+            else:
+                self.window.close()
+            return True
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and self.window.get_focus() is None:
+            if self.button.get_sensitive():
+                self.button.clicked()
             return True
         if self.global_key or event.keyval not in (Gdk.KEY_R, Gdk.KEY_r):
             return False
@@ -559,7 +599,7 @@ class Desktop:
             self.button.set_label("Cancel")
             self.status.set_text("Preparing source…")
             if self.direct():
-                index = self.source.get_active()
+                index = self.source_index
                 if not 0 <= index < len(self.sources):
                     raise RuntimeError("Refresh and select a source.")
                 _, props, client = self.sources[index]
@@ -707,20 +747,21 @@ class Desktop:
         elif self.mode != 1:
             return
         self.bar = Gtk.Window(title="RustReel · Stop")
-        self.bar.get_style_context().add_class("rr")
-        self.bar.set_decorated(False)
-        self.bar.set_resizable(False)
         self.bar.set_skip_taskbar_hint(True)
-        self.bar.set_keep_above(True)
-        row = box()
-        row.set_border_width(7)
+        row = box(spacing=10)
+        round_window(self.bar, row)
+        apply_palette(row)
+        row.set_size_request(208, 46)
         self.clock = Gtk.Label()
+        self.clock.set_margin_start(14)
+        self.clock.get_style_context().add_class("timer")
         row.add(self.clock)
-        row.add(action("Stop", self.toggle, "record"))
-        self.bar.add(row)
-        self.bar.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        self.bar.connect("button-press-event", lambda w, e:
-                         w.begin_move_drag(e.button, int(e.x_root), int(e.y_root), e.time))
+        stop = action(None, self.toggle, "stop")
+        size(stop, 32, 32)
+        name_control(stop, "Stop recording")
+        stop.add(symbol(stop, "stop", 19))
+        stop.set_margin_end(6)
+        row.pack_end(stop, False, False, 0)
         self.bar.connect("delete-event", lambda *_: (self.toggle(), True)[1])
         if position:
             self.bar.move(*position)
@@ -738,7 +779,7 @@ class Desktop:
         if self.tray:
             self.tray.set_tooltip_text("RustReel  ·  " + text)
         if self.bar:
-            self.clock.set_text(text)
+            self.clock.set_markup('<span foreground="#ff4939">●</span>' + text[1:])
         if self.direct() and self.mode == 1 and self.client.is_destroyed():
             self.toggle()
             return False
