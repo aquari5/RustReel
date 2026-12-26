@@ -1,0 +1,15 @@
+[package]
+name = "rustreel-linux"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/aquari5/RustReel"
+publish = false
+[dependencies]
+rustreel = { path = ".." }
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

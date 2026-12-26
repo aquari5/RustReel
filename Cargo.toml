@@ -1,0 +1,18 @@
+[package]
+name = "rustreel"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/aquari5/RustReel"
+publish = false
+description = "Local screen clips with a native recorder and a shared Rust session core"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"
+panic = "abort"
+codegen-units = 1
