@@ -94,3 +94,160 @@ fn native_media() -> Result<(), Error> {
     }
     Ok(())
 }
+
+// This test draws an opaque moving fixture on the ephemeral runner. A region
+// lies entirely inside the fixture. The test never opens an audio endpoint.
+#[test]
+#[ignore = "Requires a disposable interactive Windows desktop"]
+fn live_window_and_region() -> Result<(), Error> {
+    use crate::{
+        audio::Inputs,
+        capture::{self, Job, Notice, Region, Source},
+    };
+    use std::{
+        ptr::null_mut,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc, Arc,
+        },
+        thread,
+        time::Duration,
+    };
+    use windows_capture::{monitor::Monitor, window::Window};
+    use windows_sys::Win32::{
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::*,
+    };
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+        return Err("Run this integration test in the disposable GitHub runner.".into());
+    }
+    unsafe {
+        let instance = GetModuleHandleW(null_mut());
+        let title = crate::wide("RustReel capture test");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(DefWindowProcW),
+            hInstance: instance,
+            lpszClassName: title.as_ptr(),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST,
+            title.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP | WS_VISIBLE,
+            20,
+            20,
+            640,
+            360,
+            null_mut(),
+            null_mut(),
+            instance,
+            null_mut(),
+        );
+        if hwnd.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let render = |n: i32| {
+            let dc = GetDC(hwnd);
+            let fill = |a, b, c, d, color| {
+                let brush = CreateSolidBrush(color);
+                FillRect(
+                    dc,
+                    &RECT {
+                        left: a,
+                        top: b,
+                        right: c,
+                        bottom: d,
+                    },
+                    brush,
+                );
+                DeleteObject(brush);
+            };
+            fill(0, 0, 640, 60, 0x0000ff);
+            fill(0, 60, 640, 300, 0x453123);
+            fill(n % 520, 60, n % 520 + 120, 300, 0x27e581);
+            fill(0, 300, 640, 360, 0xff0000);
+            ReleaseDC(hwnd, dc);
+            GdiFlush();
+        };
+        let window = Window::from_raw_hwnd(hwnd);
+        let display = Monitor::primary()?;
+        let crop = Region {
+            x: 52,
+            y: 38,
+            width: 576,
+            height: 324,
+        };
+        for (case, source, fps, expected) in [
+            ("window", Source::Window(window), 30, (640, 360)),
+            (
+                "region",
+                Source::Display(display, Some(crop)),
+                60,
+                (576, 324),
+            ),
+        ] {
+            render(0);
+            let (tx, rx) = mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let started = Instant::now();
+            let job = Job {
+                root: test_folder().join(case),
+                source,
+                prefs: Preferences {
+                    cursor: false,
+                    fps,
+                    ..Default::default()
+                },
+                inputs: Inputs::default(),
+                stop: stop.clone(),
+                notices: tx,
+            };
+            let worker = thread::spawn(move || capture::record(job));
+            let mut ready = None;
+            let mut end = None;
+            let mut msg = MSG::default();
+            while !worker.is_finished() {
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if let Ok(Notice::Ready(_)) = rx.try_recv() {
+                    ready = Some(Instant::now())
+                }
+                if ready.is_some_and(|t| t.elapsed() >= Duration::from_secs(4)) && end.is_none() {
+                    stop.store(true, Ordering::Release);
+                    end = Some(Instant::now());
+                }
+                if started.elapsed() > Duration::from_secs(30) {
+                    stop.store(true, Ordering::Release);
+                    return Err("Timed out waiting for screen capture".into());
+                }
+                render((started.elapsed().as_millis() / 2) as i32);
+                thread::sleep(Duration::from_millis(8));
+            }
+            let clip = worker.join().unwrap()?;
+            let saved = Instant::now();
+            assert!(clip.warning.is_none(), "{:?}", clip.warning);
+            let info = inspect_movie(&clip.file)?;
+            let setup = ready
+                .ok_or("Recording did not start")?
+                .duration_since(started);
+            let finish = saved.duration_since(end.ok_or("Recording ended too early")?);
+            println!("CAPTURE case={case} size={:?} fps={fps} frames={} skipped={} start_ms={} capture_ms={} save_ms={} bytes={} duration_ms={}",
+                clip.size,clip.frames,clip.skipped,setup.as_millis(),clip.elapsed.as_millis(),
+                finish.as_millis(),clip.file.metadata()?.len(),info.millis);
+            assert_eq!(clip.size, expected);
+            assert!(!info.audio);
+            assert!(info.millis.abs_diff(4000) < 250);
+            assert!(clip.frames > 5 && clip.frames <= 4 * fps as u64 + 4);
+            std::fs::copy(&clip.file, test_folder().join(format!("{case}.mp4")))?;
+        }
+        DestroyWindow(hwnd);
+        UnregisterClassW(title.as_ptr(), instance);
+    }
+    Ok(())
+}

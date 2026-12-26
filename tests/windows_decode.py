@@ -38,3 +38,10 @@ if __name__ == "__main__":
     check(root / "native-360.mp4", False)
     check(root / "native-1080.mp4", True)
     check(root / "native-1080.share.mp4", True)
+    for name in ("window", "region"):
+        clip = root / (name + ".mp4")
+        check(clip, False)
+        data = decode(clip, "-vf", "fps=4,scale=32:18", "-f", "rawvideo", "-pix_fmt", "rgb24")
+        frames = [data[i:i+1728] for i in range(0, len(data), 1728)]
+        assert len(frames) >= 15
+        assert len({frame[864:960] for frame in frames}) > 4, "Expected moving test content"

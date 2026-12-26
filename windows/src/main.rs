@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 //! Win32 control window, Windows Graphics Capture, local H.264 and CF_HDROP.
+mod audio;
+mod capture;
 mod media;
 #[cfg(test)]
 mod native_tests;
