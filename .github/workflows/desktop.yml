@@ -60,6 +60,15 @@ jobs:
             dist/Windows/RustReel.exe
             dist/Windows/THIRD-PARTY.txt
 
+      - name: Save Windows toolbar renders
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-toolbar
+          retention-days: 1
+          if-no-files-found: ignore
+          path: .local/toolbar/windows*.png
+
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 18

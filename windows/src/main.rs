@@ -3,8 +3,11 @@
 mod audio;
 mod capture;
 mod media;
+mod menu;
 #[cfg(test)]
 mod native_tests;
+mod paint;
+mod panel;
 mod picker;
 use audio::Inputs;
 use capture::{Job, Notice, Region, Source};
@@ -45,13 +48,10 @@ const DISPLAY: usize = 4;
 const WINDOW: usize = 5;
 const REGION: usize = 6;
 const SOURCE: usize = 7;
-const PICK: usize = 8;
+const DISMISS: usize = 8;
 const SYSTEM: usize = 9;
 const MIC: usize = 10;
 const CURSOR: usize = 11;
-const LIMIT: usize = 12;
-const WIDTH: usize = 13;
-const RATE: usize = 14;
 const PLAY: usize = 15;
 const COPY: usize = 16;
 const REVEAL: usize = 17;
@@ -60,10 +60,8 @@ const AUTO: usize = 19;
 const FLOAT: usize = 20;
 const QUIT: usize = 21;
 const STATUS: usize = 22;
-const KEY: usize = 23;
+const HIDE: usize = 23;
 const BAR: usize = 24;
-const BACKGROUND: u32 = 0x1b1919;
-const ORANGE: u32 = 0x306aff;
 const LIMITS: [u32; 5] = [0, 5, 10, 25, 50];
 const WIDTHS: [u32; 4] = [1280, 1920, 2560, 3840];
 
@@ -105,75 +103,28 @@ unsafe fn enabled(hwnd: HWND, id: usize, yes: bool) {
     EnableWindow(GetDlgItem(hwnd, id as i32), yes as i32);
 }
 unsafe fn text(hwnd: HWND, id: usize, s: &str) {
-    set(GetDlgItem(hwnd, id as i32), s);
+    let child = GetDlgItem(hwnd, id as i32);
+    if child.is_null() {
+        return;
+    }
+    let had_text = GetWindowTextLengthW(child) > 0;
+    set(child, s);
+    InvalidateRect(child, null_mut(), 0);
+    if id == STATUS && !panel::is_bar(hwnd) && had_text == s.is_empty() {
+        panel::layout(hwnd, false, None);
+    }
 }
 unsafe fn mark(hwnd: HWND, id: usize, selected: bool) {
     let h = GetDlgItem(hwnd, id as i32);
-    SetWindowLongPtrW(h, GWLP_USERDATA, selected as isize);
-    InvalidateRect(h, null_mut(), 1);
-}
-unsafe fn draw(d: &DRAWITEMSTRUCT) {
-    let button = d.hwndItem;
-    let active = GetWindowLongPtrW(button, GWLP_USERDATA) != 0;
-    let dc = d.hDC;
-    let record = d.CtlID as usize == RECORD;
-    let down = d.itemState & ODS_SELECTED != 0;
-    let background = if down {
-        0x275db6
-    } else if record {
-        ORANGE
-    } else if active {
-        0x1b263e
-    } else {
-        0x2d2929
-    };
-    let fg = if IsWindowEnabled(button) == 0 {
-        0x999999
-    } else if record {
-        BACKGROUND
-    } else if active {
-        0x558cff
-    } else {
-        0xf6f5f5
-    };
-    let outline = if d.itemState & ODS_FOCUS != 0 {
-        0xcacaca
-    } else if active || record {
-        ORANGE
-    } else {
-        0x444040
-    };
-    let brush = GetStockObject(DC_BRUSH);
-    let pen = GetStockObject(DC_PEN);
-    let old_brush = SelectObject(dc, brush);
-    let old_pen = SelectObject(dc, pen);
-    let old_font = SelectObject(dc, SendMessageW(button, WM_GETFONT, 0, 0) as HGDIOBJ);
-    let mut r = d.rcItem;
-    SetDCBrushColor(dc, BACKGROUND);
-    FillRect(dc, &r, brush);
-    SetDCBrushColor(dc, background);
-    SetDCPenColor(dc, outline);
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
-    SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, fg);
-    let mut title = [0u16; 160];
-    GetWindowTextW(button, title.as_mut_ptr(), 159);
-    DrawTextW(
-        dc,
-        title.as_ptr(),
-        -1,
-        &mut r,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-    );
-    SelectObject(dc, old_font);
-    SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
+    let value = GetWindowLongPtrW(h, GWLP_USERDATA);
+    SetWindowLongPtrW(h, GWLP_USERDATA, (value & !1) | selected as isize);
+    InvalidateRect(h, null_mut(), 0);
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND => {
-            if wp >> 16 == 0 || wp >> 16 == CBN_SELCHANGE as usize {
+            if wp >> 16 == 0 {
                 PostMessageW(hwnd, ACTION, wp & 0xffff, 0);
             }
             0
@@ -182,79 +133,43 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             PostMessageW(hwnd, CLOSE, 0, 0);
             0
         }
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            paint::surface(hwnd, dc);
+            EndPaint(hwnd, &paint);
+            0
+        }
+        WM_PRINTCLIENT if wp != 0 => {
+            paint::surface(hwnd, wp as HDC);
+            0
+        }
+        WM_ERASEBKGND => 1,
         WM_DRAWITEM => {
             if lp != 0 {
-                draw(&*(lp as *const DRAWITEMSTRUCT));
+                paint::draw(&*(lp as *const DRAWITEMSTRUCT));
             }
             1
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT => {
-            let dc = wp as HDC;
-            let bg = if msg == WM_CTLCOLORSTATIC {
-                BACKGROUND
-            } else {
-                0x2d2929
-            };
-            SetBkColor(dc, bg);
-            SetTextColor(dc, 0xf5f5f5);
-            SetDCBrushColor(dc, bg);
-            GetStockObject(DC_BRUSH) as isize
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            paint::theme();
+            RedrawWindow(
+                hwnd,
+                null_mut(),
+                null_mut(),
+                RDW_ALLCHILDREN | RDW_INVALIDATE,
+            );
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
-        WM_NCHITTEST if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == BAR as isize => {
-            let hit = DefWindowProcW(hwnd, msg, wp, lp);
-            if hit == HTCLIENT as isize {
-                HTCAPTION as isize
-            } else {
-                hit
-            }
+        WM_DPICHANGED if lp != 0 => {
+            panel::layout(hwnd, true, Some(*(lp as *const RECT)));
+            0
         }
+        WM_NCHITTEST => panel::hit(hwnd, wp, lp),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
-unsafe fn menu(hwnd: HWND, p: Preferences, tray: bool, busy: bool) -> usize {
-    let popup = CreatePopupMenu();
-    if popup.is_null() {
-        return 0;
-    }
-    let add = |id, title: &str, checked| {
-        AppendMenuW(
-            popup,
-            MF_STRING | if checked { MF_CHECKED } else { 0 },
-            id,
-            wide(title).as_ptr(),
-        );
-    };
-    if tray {
-        add(
-            RECORD,
-            if busy { "Stop recording" } else { "Record" },
-            false,
-        );
-        add(FOLDER, "Open recordings", false);
-    } else {
-        add(HOLD, "Hold Ctrl + Shift + R to record", p.hold);
-        add(FLOAT, "Floating timer and stop button", p.capsule);
-        add(AUTO, "Copy file after recording", p.auto_copy);
-    }
-    AppendMenuW(popup, MF_SEPARATOR, 0, null_mut());
-    add(QUIT, "Quit RustReel", false);
-    let mut pt = POINT::default();
-    GetCursorPos(&mut pt);
-    SetForegroundWindow(hwnd);
-    let id = TrackPopupMenu(
-        popup,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        pt.x,
-        pt.y,
-        0,
-        hwnd,
-        null_mut(),
-    );
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-    DestroyMenu(popup);
-    id as usize
-}
 unsafe fn tray_icon(hwnd: HWND, icon: HICON, action: u32, tooltip: &str) -> bool {
     let mut data = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -271,122 +186,18 @@ unsafe fn tray_icon(hwnd: HWND, icon: HICON, action: u32, tooltip: &str) -> bool
     Shell_NotifyIconW(action, &data) != 0
 }
 
-unsafe fn selected(h: HWND, id: usize) -> usize {
-    SendDlgItemMessageW(h, id as i32, CB_GETCURSEL, 0, 0) as usize
-}
-unsafe fn select(h: HWND, id: usize, index: usize) {
-    SendDlgItemMessageW(h, id as i32, CB_SETCURSEL, index, 0);
-}
-unsafe fn append(h: HWND, id: usize, item: &str) {
-    SendDlgItemMessageW(h, id as i32, CB_ADDSTRING, 0, wide(item).as_ptr() as isize);
-}
-
-unsafe fn choices(h: HWND, mode: usize) -> Vec<Source> {
-    SendDlgItemMessageW(h, SOURCE as i32, CB_RESETCONTENT, 0, 0);
-    let mut sources = vec![];
-    if mode == WINDOW {
-        for w in Window::enumerate().unwrap_or_default() {
-            if w.process_id().ok() == Some(std::process::id()) || !w.is_valid() {
-                continue;
-            }
-            let name = w.title().unwrap_or_default();
-            if name.trim().is_empty() {
-                continue;
-            }
-            append(h, SOURCE, &name);
-            sources.push(Source::Window(w));
-        }
-    } else {
-        let mut displays = Monitor::enumerate().unwrap_or_default();
-        let primary = Monitor::primary().ok();
-        displays.sort_by_key(|m| Some(*m) != primary);
-        for (i, d) in displays.into_iter().enumerate() {
-            append(
-                h,
-                SOURCE,
-                &format!(
-                    "Display {}    ·    {} × {}",
-                    i + 1,
-                    d.width().unwrap_or(0),
-                    d.height().unwrap_or(0)
-                ),
-            );
-            sources.push(Source::Display(d, None));
-        }
-    }
-    select(h, SOURCE, 0);
-    for id in DISPLAY..=REGION {
-        mark(h, id, id == mode);
-    }
-    text(
-        h,
-        PICK,
-        if mode == REGION {
-            "Select…"
-        } else {
-            "Refresh"
-        },
-    );
-    text(
-        h,
-        STATUS,
-        if sources.is_empty() {
-            "No sources available. Refresh to try again."
-        } else if mode == REGION {
-            "Drag a rectangle on the selected display."
-        } else {
-            "Ready to record  ·  H.264 MP4"
-        },
-    );
-    enabled(h, RECORD, !sources.is_empty());
-    sources
-}
-unsafe fn show_options(h: HWND, p: Preferences, sound: Inputs) {
+unsafe fn show_options(h: HWND, sound: Inputs) {
     for (id, name, on) in [
         (SYSTEM, "System audio", sound.system),
         (MIC, "Microphone", sound.mic),
-        (CURSOR, "Cursor", p.cursor),
     ] {
         mark(h, id, on);
         text(
             h,
             id,
-            &format!("{}   {}", name, if on { "On" } else { "Off" }),
+            &format!("{} {}", name, if on { "On" } else { "Off" }),
         );
     }
-}
-unsafe fn child(
-    parent: HWND,
-    class: &str,
-    label: &str,
-    id: usize,
-    rect: [i32; 4],
-    font: HFONT,
-    dpi: i32,
-) -> HWND {
-    let [x, y, w, h] = rect.map(|z| (z * dpi + 48) / 96);
-    let style = match class {
-        "BUTTON" => WS_TABSTOP | BS_OWNERDRAW as u32,
-        "COMBOBOX" => WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-        _ if id == 0 => 0,
-        _ => 1, // SS_CENTER
-    };
-    let control = CreateWindowExW(
-        0,
-        wide(class).as_ptr(),
-        wide(label).as_ptr(),
-        WS_CHILD | WS_VISIBLE | style,
-        x,
-        y,
-        w,
-        h,
-        parent,
-        id as HMENU,
-        GetModuleHandleW(null_mut()),
-        null_mut(),
-    );
-    SendMessageW(control, WM_SETFONT, font as usize, 1);
-    control
 }
 unsafe fn app_icon() -> HICON {
     // One-bit mask and BGRA pixels for a native notification icon.
@@ -444,12 +255,15 @@ unsafe fn run() {
     let instance = GetModuleHandleW(null_mut());
     let name = wide("RustReel");
     let icon = app_icon();
-    let background = CreateSolidBrush(BACKGROUND);
+    let Some(_graphics) = paint::Graphics::start() else {
+        return;
+    };
+    paint::theme();
     let class = WNDCLASSW {
         lpfnWndProc: Some(proc),
         hInstance: instance,
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-        hbrBackground: background,
+        style: CS_DROPSHADOW,
         hIcon: icon,
         lpszClassName: name.as_ptr(),
         ..Default::default()
@@ -459,23 +273,24 @@ unsafe fn run() {
     }
     let dpi = GetDpiForSystem().max(96) as i32;
     let px = |value: i32| (value * dpi + 48) / 96;
-    let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let mut bounds = RECT {
+    let mut work = RECT {
         left: 0,
         top: 0,
-        right: px(428),
-        bottom: px(508),
+        right: GetSystemMetrics(SM_CXSCREEN),
+        bottom: GetSystemMetrics(SM_CYSCREEN),
     };
-    AdjustWindowRectExForDpi(&mut bounds, style, 0, 0, dpi as u32);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
+    let center = |width| (work.left + (work.right - work.left - px(width)) / 2).max(work.left);
+    let (w, h) = panel::SIZE;
     let hwnd = CreateWindowExW(
-        0,
+        WS_EX_APPWINDOW | WS_EX_TOPMOST,
         name.as_ptr(),
         name.as_ptr(),
-        style,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        bounds.right - bounds.left,
-        bounds.bottom - bounds.top,
+        WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+        center(w),
+        (work.bottom - px(h + 36)).max(work.top),
+        px(w),
+        px(h),
         null_mut(),
         null_mut(),
         instance,
@@ -484,15 +299,16 @@ unsafe fn run() {
     if hwnd.is_null() {
         return;
     }
+    let (w, h) = panel::TIMER;
     let bar = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         name.as_ptr(),
         wide("RustReel · Stop").as_ptr(),
-        WS_POPUP,
-        ((GetSystemMetrics(SM_CXSCREEN) - px(292)) / 2).max(0),
-        px(28),
-        px(292),
-        px(54),
+        WS_POPUP | WS_CLIPCHILDREN,
+        center(w),
+        work.top + px(28),
+        px(w),
+        px(h),
         null_mut(),
         null_mut(),
         instance,
@@ -501,109 +317,14 @@ unsafe fn run() {
     SetWindowLongPtrW(bar, GWLP_USERDATA, BAR as isize);
     let can_float = !bar.is_null() && SetWindowDisplayAffinity(bar, WDA_EXCLUDEFROMCAPTURE) != 0;
     SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-    let font = |h, w| {
-        CreateFontW(
-            -px(h),
-            0,
-            0,
-            0,
-            w,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            wide("Segoe UI").as_ptr(),
-        )
-    };
-    let normal = font(15, 400);
-    let title = font(29, 700);
-    let bold = font(17, 650);
-    let item = |ty, label, id, r, f| child(hwnd, ty, label, id, r, f, dpi);
-    item("STATIC", "RustReel", 0, [22, 15, 186, 42], title);
-    item("BUTTON", "Recordings", FOLDER, [242, 17, 112, 35], normal);
-    item("BUTTON", "•••", MENU, [362, 17, 44, 35], normal);
-    for (i, s) in ["Display", "Window", "Region"].iter().enumerate() {
-        item(
-            "BUTTON",
-            s,
-            DISPLAY + i,
-            [22 + i as i32 * 130, 71, 124, 52],
-            bold,
-        );
-    }
-    item("COMBOBOX", "", SOURCE, [22, 142, 284, 316], normal);
-    item("BUTTON", "Refresh", PICK, [314, 138, 92, 34], normal);
-    for (id, r) in [
-        (SYSTEM, [22, 187, 190, 40]),
-        (MIC, [218, 187, 188, 40]),
-        (CURSOR, [22, 234, 384, 36]),
-    ] {
-        item("BUTTON", "", id, r, normal);
-    }
-    for (id, labels, index, x, w) in [
-        (
-            LIMIT,
-            &["No limit", "5 MB", "10 MB", "25 MB", "50 MB"][..],
-            LIMITS.iter().position(|v| *v == prefs.max_mb).unwrap(),
-            22,
-            142,
-        ),
-        (
-            WIDTH,
-            &["720p", "1080p", "1440p", "4K"][..],
-            WIDTHS.iter().position(|v| *v == prefs.width).unwrap(),
-            174,
-            110,
-        ),
-        (
-            RATE,
-            &["30 fps", "60 fps"][..],
-            usize::from(prefs.fps == 60),
-            294,
-            112,
-        ),
-    ] {
-        item("COMBOBOX", "", id, [x, 289, w, 210], normal);
-        for s in labels {
-            append(hwnd, id, s)
-        }
-        select(hwnd, id, index);
-    }
-    item("STATIC", "", STATUS, [18, 334, 392, 39], normal);
     let registered = RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 82) != 0;
-    item(
-        "STATIC",
-        if registered {
-            "Ctrl + Shift + R    ·    Global shortcut"
-        } else {
-            "Shortcut in use. Use Record."
-        },
-        KEY,
-        [20, 370, 388, 23],
-        normal,
-    );
-    item("BUTTON", "Record", RECORD, [22, 399, 384, 46], bold);
-    for (i, label) in ["Play", "Copy file", "Show file"].iter().enumerate() {
-        item(
-            "BUTTON",
-            label,
-            PLAY + i,
-            [22 + i as i32 * 130, 457, 124, 33],
-            normal,
-        );
-        enabled(hwnd, PLAY + i, false);
-    }
-    child(bar, "STATIC", "", STATUS, [6, 16, 184, 30], bold, dpi);
-    child(bar, "BUTTON", "Stop", RECORD, [196, 7, 88, 40], bold, dpi);
+    let _tips = panel::build(hwnd, bar, registered);
     let tray = tray_icon(hwnd, icon, NIM_ADD, "RustReel");
-    let mut mode = DISPLAY;
-    let mut sources = choices(hwnd, mode);
-    let mut region: Option<Region> = None;
-    show_options(hwnd, prefs, sound);
+    let mut picker = menu::Picker::new(hwnd);
+    show_options(hwnd, sound);
+    if !registered {
+        text(hwnd, STATUS, "Shortcut in use. Use Record to start.");
+    }
     ShowWindow(hwnd, SW_SHOW);
     let (tx, rx) = mpsc::channel();
     let mut stop = Arc::new(AtomicBool::new(false));
@@ -614,6 +335,7 @@ unsafe fn run() {
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         let mut action = match msg.message {
             WM_HOTKEY => RECORD,
+            WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => HIDE,
             ACTION => msg.wParam,
             CLOSE if msg.hwnd == bar => RECORD,
             CLOSE if tray && !busy => {
@@ -626,11 +348,15 @@ unsafe fn run() {
                 SetForegroundWindow(hwnd);
                 0
             }
-            TRAY if msg.lParam == WM_RBUTTONUP as isize => menu(hwnd, prefs, true, busy),
+            TRAY if msg.lParam == WM_RBUTTONUP as isize => menu::options(hwnd, prefs, true, busy),
             _ => 0,
         };
         if action == MENU && !busy {
-            action = menu(hwnd, prefs, false, false);
+            action = menu::options(hwnd, prefs, false, false);
+        }
+        if action == HIDE {
+            PostMessageW(hwnd, CLOSE, 0, 0);
+            continue;
         }
         if action == QUIT {
             if !busy {
@@ -643,26 +369,29 @@ unsafe fn run() {
             show_file(&root);
         }
         if !busy {
+            let mut select_area = false;
             match action {
-                DISPLAY | WINDOW | REGION | PICK if action != PICK || mode != REGION => {
-                    if action != PICK {
-                        mode = action
-                    }
-                    region = None;
-                    sources = choices(hwnd, mode);
-                }
-                SOURCE => {
-                    region = None;
-                    if mode == REGION {
-                        text(hwnd, STATUS, "Select an area on this display.")
+                DISPLAY | WINDOW | REGION => {
+                    if picker.mode == action {
+                        select_area = picker.choose(hwnd);
+                    } else {
+                        picker.change(hwnd, action);
                     }
                 }
+                SOURCE => select_area = picker.choose(hwnd),
+                DISMISS => text(hwnd, STATUS, ""),
                 SYSTEM => sound.system = !sound.system,
                 MIC => sound.mic = !sound.mic,
                 CURSOR => prefs.cursor = !prefs.cursor,
-                LIMIT => prefs.max_mb = LIMITS.get(selected(hwnd, LIMIT)).copied().unwrap_or(0),
-                WIDTH => prefs.width = WIDTHS.get(selected(hwnd, WIDTH)).copied().unwrap_or(1920),
-                RATE => prefs.fps = if selected(hwnd, RATE) == 1 { 60 } else { 30 },
+                n if (menu::LIMIT..menu::LIMIT + LIMITS.len()).contains(&n) => {
+                    prefs.max_mb = LIMITS[n - menu::LIMIT]
+                }
+                n if (menu::WIDTH..menu::WIDTH + WIDTHS.len()).contains(&n) => {
+                    prefs.width = WIDTHS[n - menu::WIDTH]
+                }
+                n if (menu::RATE..menu::RATE + 2).contains(&n) => {
+                    prefs.fps = if n == menu::RATE { 30 } else { 60 }
+                }
                 HOLD => prefs.hold = !prefs.hold,
                 FLOAT => prefs.capsule = !prefs.capsule,
                 AUTO => prefs.auto_copy = !prefs.auto_copy,
@@ -692,40 +421,36 @@ unsafe fn run() {
                 }
                 _ => (),
             }
-            if matches!(action, SYSTEM | MIC | CURSOR) {
-                show_options(hwnd, prefs, sound)
+            if matches!(action, SYSTEM | MIC) {
+                show_options(hwnd, sound)
             }
-            if matches!(action, CURSOR | LIMIT | WIDTH | RATE | HOLD | AUTO | FLOAT) {
+            if action >= menu::WIDTH || matches!(action, CURSOR | HOLD | AUTO | FLOAT) {
                 if prefs.save(folder).is_err() {
                     text(hwnd, STATUS, "Cannot save settings beside RustReel.")
                 }
             }
-            if action == RECORD || (mode == REGION && action == PICK) {
-                let Some(mut source) = sources.get(selected(hwnd, SOURCE)).copied() else {
-                    text(hwnd, STATUS, "Select a source first.");
+            if action == RECORD || select_area {
+                let Some(mut source) = picker.source() else {
+                    text(hwnd, STATUS, "Choose a source first.");
                     continue;
                 };
                 if let Source::Display(display, _) = source {
-                    if mode == REGION {
-                        if action == PICK || region.is_none() {
+                    if picker.mode == REGION {
+                        if select_area || picker.region.is_none() {
                             ShowWindow(hwnd, SW_HIDE);
-                            region = picker::pick(display);
+                            picker.region = picker::pick(display);
+                            picker.update(hwnd);
                             ShowWindow(hwnd, SW_RESTORE);
                             SetForegroundWindow(hwnd);
-                            let Some(r) = region else {
+                            if picker.region.is_none() {
                                 text(hwnd, STATUS, "Selection canceled.");
                                 continue;
-                            };
-                            text(
-                                hwnd,
-                                STATUS,
-                                &format!("Region   ·   {} × {} px", r.width, r.height),
-                            );
-                            if action == PICK || msg.message == WM_HOTKEY {
+                            }
+                            if select_area || msg.message == WM_HOTKEY {
                                 continue;
                             }
                         }
-                        source = Source::Display(display, region);
+                        source = Source::Display(display, picker.region);
                     }
                 }
                 busy = true;
@@ -739,11 +464,13 @@ unsafe fn run() {
                     stop: stop.clone(),
                     notices: tx.clone(),
                 };
-                for id in MENU..=REVEAL {
+                for id in [
+                    MENU, DISPLAY, WINDOW, REGION, SOURCE, SYSTEM, MIC, PLAY, COPY, REVEAL,
+                ] {
                     enabled(hwnd, id, false)
                 }
                 text(hwnd, RECORD, "Cancel");
-                text(hwnd, STATUS, "Starting capture…");
+                text(hwnd, STATUS, "");
                 ShowWindow(hwnd, SW_MINIMIZE);
                 SetTimer(hwnd, 1, if holding { 25 } else { 75 }, None);
                 let tx = tx.clone();
@@ -781,7 +508,7 @@ unsafe fn run() {
                         recording = None;
                         ShowWindow(bar, SW_HIDE);
                         text(hwnd, RECORD, "Saving…");
-                        text(hwnd, STATUS, "Finalizing MP4…");
+                        text(hwnd, STATUS, "");
                         if tray {
                             tray_icon(hwnd, icon, NIM_MODIFY, "RustReel · Saving");
                         }
@@ -796,9 +523,7 @@ unsafe fn run() {
                         if tray {
                             tray_icon(hwnd, icon, NIM_MODIFY, "RustReel");
                         }
-                        if !closing {
-                            ShowWindow(hwnd, SW_RESTORE);
-                        }
+
                         let message = match result {
                             Ok(clip) => {
                                 let size = clip.file.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
@@ -845,11 +570,18 @@ unsafe fn run() {
                                 "Recording incomplete. Check Recordings.".to_owned()
                             }
                         };
-                        text(hwnd, STATUS, &message);
-                        for id in MENU..=REVEAL {
+
+                        for id in [
+                            MENU, DISPLAY, WINDOW, REGION, SOURCE, SYSTEM, MIC, PLAY, COPY, REVEAL,
+                        ] {
                             enabled(hwnd, id, id < PLAY || last.is_some())
                         }
                         text(hwnd, RECORD, "Record");
+                        if !closing {
+                            ShowWindow(hwnd, SW_RESTORE);
+                            text(hwnd, STATUS, &message);
+                            panel::layout(hwnd, false, None);
+                        }
                     }
                 }
             }
@@ -860,8 +592,7 @@ unsafe fn run() {
                 let s = start.elapsed().as_secs();
                 let size = path.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
                 let label = format!("●   {:02}:{:02}    {:.1} MB", s / 60, s % 60, size);
-                text(hwnd, STATUS, &label);
-                text(bar, STATUS, &label);
+                text(bar, STATUS, label.trim_start_matches('●').trim());
                 set(hwnd, &label);
                 if tray {
                     tray_icon(hwnd, icon, NIM_MODIFY, &format!("RustReel  {label}"));
@@ -879,11 +610,10 @@ unsafe fn run() {
     if registered {
         UnregisterHotKey(hwnd, 1);
     }
+    panel::release_fonts(bar);
+    panel::release_fonts(hwnd);
     DestroyWindow(bar);
     DestroyWindow(hwnd);
     UnregisterClassW(name.as_ptr(), instance);
     DestroyIcon(icon);
-    for f in [normal, title, bold] {
-        DeleteObject(f);
-    }
 }

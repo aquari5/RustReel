@@ -116,7 +116,10 @@ def x11_sources(window, mode):
             s = monitor.get_scale_factor()
             x, y = area.x*s, area.y*s
             w, h = area.width*s, area.height*s
-            output.append((f"{monitor.get_model() or 'Display'} {i+1}   ·   {w} × {h}",
+            name = monitor.get_model()
+            label = (name if name and name.lower() not in ("screen", "default")
+                     else "Main display" if i == 0 else f"Display {i+1}")
+            output.append((f"{label}   ·   {w} × {h}",
                            {"startx": x, "starty": y, "endx": x+w-1, "endy": y+h-1}, None))
         return output
 
@@ -266,7 +269,9 @@ class Desktop:
         self.controls.add(self.settings)
         self.preferences(width, fps, mb, cursor, auto, hold, capsule)
         self.button = size(action("Record", self.toggle, "primary"), 106, 42)
-        self.button.set_image(symbol(self.button, "record", 16))
+        dot = symbol(self.button, "record", 16)
+        dot.set_margin_end(5)
+        self.button.set_image(dot)
         self.button.set_always_show_image(True)
         self.button.set_margin_start(8)
         row.pack_end(self.button, False, False, 0)
