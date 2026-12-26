@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
 //! Win32 control window, Windows Graphics Capture, local H.264 and CF_HDROP.
+mod media;
+#[cfg(test)]
+mod native_tests;
 use rustreel::Session;
 use std::{
     os::windows::ffi::OsStrExt,

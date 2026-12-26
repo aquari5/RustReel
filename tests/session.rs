@@ -134,3 +134,78 @@ fn reasonable_budgets() {
     assert_eq!(video_budget(5_000_000, 0, 0, 0), None);
     assert_eq!(video_budget(5_000_000, 1, 0, 0), Some(60_000_000));
 }
+
+#[test]
+fn mac_preferences_round_trip_without_audio() {
+    let f = Fixture::new();
+    let file = f.0.join("RustReel.json");
+    fs::write(&file,r#"{ "fps":60, "width":3840, "maxMB":10, "mic":1, "audio":1, "autoCopy":0, "hold":1, "capsule":0, "cursor":0 }"#).unwrap();
+    let p = Preferences::load(&f.0);
+    assert_eq!(p.values(), [3840, 60, 10, 0, 0, 1, 0]);
+    p.save(&f.0).unwrap();
+    assert_eq!(Preferences::load(&f.0), p);
+    let s = fs::read_to_string(&file).unwrap();
+    assert!(!s.contains("mic") && !s.contains("audio"));
+    Preferences::default().save(&f.0).unwrap();
+    assert_eq!(Preferences::load(&f.0), Preferences::default());
+}
+#[test]
+fn invalid_options_have_safe_defaults() {
+    let f = Fixture::new();
+    for raw in [
+        "bad",
+        r#"{"fps":999,"width":0,"maxMB":99,"hold":4}"#,
+        r#"{"fps":60,"bad":{}}"#,
+    ] {
+        fs::write(f.0.join("RustReel.json"), raw).unwrap();
+        let p = Preferences::load(&f.0);
+        assert!(p.fps == 30 || p.fps == 60);
+        assert_eq!((p.width, p.max_mb, p.hold), (1920, 0, false));
+    }
+}
+#[test]
+fn smaller_copy_requires_complete_verified_mp4() {
+    let f = Fixture::new();
+    let source = f.0.join("orig.mp4");
+    fs::write(&source, SHORT).unwrap();
+    let plan = |pass| SharePlan::new(&source, 5, 12000, (3840, 2160), 128000, pass);
+    assert!(plan(0).unwrap().is_none());
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_len(5_000_001)
+        .unwrap();
+    let p = plan(0).unwrap().unwrap();
+    assert_eq!((p.width, p.height), (1920, 1080));
+    fs::write(&p.pending, b"incomplete").unwrap();
+    assert!(p.publish(12000).is_err());
+    fs::write(&p.pending, SHORT).unwrap();
+    assert!(p.publish(11500).is_err());
+    let saved = p.publish(12010).unwrap().unwrap();
+    assert_eq!(saved, f.0.join("orig.share.mp4"));
+    assert!(plan(1).is_err());
+    drop(p);
+    assert_eq!(source.metadata().unwrap().len(), 5_000_001);
+    assert_eq!(fs::read(saved).unwrap(), SHORT);
+}
+#[test]
+fn over_budget_export_retries_and_cleans_up() {
+    let f = Fixture::new();
+    let source = f.0.join("src.mp4");
+    let mut raw = SHORT.to_owned();
+    raw[24..28].fill(0); // Last box runs to EOF
+    raw.resize(5_000_001, 0);
+    fs::write(&source, raw).unwrap();
+    let plan = |ms, pass| SharePlan::new(&source, 5, ms, (800, 1200), 128000, pass);
+    let p = plan(20000, 0).unwrap().unwrap();
+    fs::copy(&source, &p.pending).unwrap();
+    assert_eq!(p.publish(20000).unwrap(), None);
+    let pending = p.pending.clone();
+    let rate = p.bitrate;
+    drop(p);
+    assert!(!pending.exists());
+    assert!(plan(20000, 1).unwrap().unwrap().bitrate < rate);
+    assert!(plan(1200000, 1).is_err());
+    assert!(source.exists());
+}

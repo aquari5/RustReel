@@ -1,4 +1,11 @@
 //! RustReel's shared recorder state, file policies and portable MP4 validation.
+mod movie;
+pub use movie::{inspect_movie, Movie};
+mod preferences;
+mod share;
+pub use preferences::Preferences;
+pub use share::SharePlan;
+
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},

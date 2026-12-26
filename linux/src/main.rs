@@ -1,6 +1,6 @@
 //! Rust owns paths and session transitions. The GTK adapter owns the portal
 //! and GStreamer objects on a GLib main loop. Communication is over anonymous pipes.
-use rustreel::Session;
+use rustreel::{dimensions, Phase, Preferences, Session, SharePlan};
 use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -25,6 +25,85 @@ fn handle(s: &mut Session, line: &str) -> io::Result<String> {
         _ => Err(io::Error::other("Unexpected recording state")),
     }
 }
+fn numbers<const N: usize>(text: &str) -> io::Result<[u32; N]> {
+    text.split_whitespace()
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .and_then(|values| values.try_into().ok())
+        .ok_or_else(|| io::Error::other("Invalid settings"))
+}
+
+fn request(
+    s: &mut Session,
+    folder: &Path,
+    share: &mut Option<SharePlan>,
+    line: &str,
+) -> io::Result<String> {
+    let (cmd, args) = line.split_once(' ').unwrap_or((line, ""));
+    let idle = s.phase == Phase::Idle;
+    match cmd {
+        "INFO" if idle => {
+            let file = if let Some(p) = share.as_ref() {
+                &p.pending
+            } else {
+                s.path()
+            };
+            let movie = rustreel::inspect_movie(file)?;
+            Ok(format!("{} {}", movie.millis, movie.audio as u8))
+        }
+        "OPTIONS" => Ok(Preferences::load(folder)
+            .values()
+            .map(|n| n.to_string())
+            .join(" ")),
+        "SAVE" if idle => {
+            Preferences::from_values(numbers(args)?).save(folder)?;
+            Ok(String::new())
+        }
+        "SIZE" => {
+            let [w, h, limit] = numbers(args)?;
+            let (w, h) = dimensions(w, h, limit);
+            Ok(format!("{w} {h}"))
+        }
+        "PLAN"
+            if idle
+                && s.path().file_stem() == s.path().parent().and_then(Path::file_name)
+                && !s.path().as_os_str().is_empty() =>
+        {
+            let [mb, ms, w, h, audio, pass] = numbers(args)?;
+            *share = None;
+            *share = SharePlan::new(s.path(), mb, ms as u64, (w, h), audio, pass)?;
+            if let Some(p) = share {
+                Ok(format!(
+                    "{} {} {} {}",
+                    p.width,
+                    p.height,
+                    p.bitrate,
+                    path(&p.pending)?
+                ))
+            } else {
+                Ok(String::new())
+            }
+        }
+        "PUBLISH" if idle => {
+            let [ms] = numbers(args)?;
+            let p = share
+                .take()
+                .ok_or_else(|| io::Error::other("No pending share copy"))?;
+            match p.publish(ms as u64)? {
+                Some(file) => path(&file),
+                None => Ok(String::new()),
+            }
+        }
+        _ => {
+            if matches!(cmd, "ABORT" | "BEGIN") {
+                *share = None;
+            }
+            handle(s, line)
+        }
+    }
+}
+
 fn run(root: PathBuf) -> io::Result<()> {
     let mut child = Command::new("python3")
         .args([
@@ -38,12 +117,14 @@ fn run(root: PathBuf) -> io::Result<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
+    let folder = root.parent().unwrap().to_owned();
+    let mut share = None;
     let mut session = Session::new(root);
     let mut input = child.stdin.take().unwrap();
     let output = BufReader::new(child.stdout.take().unwrap());
     for line in output.lines() {
         let line = line?;
-        let reply = match handle(&mut session, &line) {
+        let reply = match request(&mut session, &folder, &mut share, &line) {
             Ok(msg) => format!("OK {msg}"),
             Err(e) => format!("ERR {e}"),
         };

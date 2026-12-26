@@ -34,3 +34,11 @@ jobs:
         run: cargo test --offline --locked
       - name: Build Windows client
         run: ./scripts/windows.ps1
+      - name: Test native media and capture
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $env:CARGO_HOME = Join-Path $PWD '.local/native-cargo'
+          $env:CARGO_TARGET_DIR = Join-Path $PWD '.local/native-windows'
+          cargo test --release --locked --manifest-path windows/Cargo.toml -- --include-ignored --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed' }

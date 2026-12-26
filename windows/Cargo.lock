@@ -139,6 +139,7 @@ name = "rustreel-windows"
 version = "0.1.0"
 dependencies = [
  "rustreel",
+ "windows",
  "windows-capture",
  "windows-sys",
 ]
