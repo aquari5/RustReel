@@ -232,6 +232,13 @@ pub fn share(
         };
         transcode(source, &plan, prefs.fps, audio)?;
         let new = inspect_movie(&plan.pending)?;
+        #[cfg(test)]
+        println!(
+            "EXPORT attempt={pass} target_bps={} bytes={} duration_ms={}",
+            plan.bitrate,
+            plan.pending.metadata()?.len(),
+            new.millis
+        );
         if new.audio != audio {
             return Err("Incomplete audio in share copy".into());
         }

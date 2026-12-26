@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 fn test_folder() -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/desktop-tests");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".local/desktop-tests");
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -38,6 +41,7 @@ fn native_media() -> Result<(), Error> {
     let dir = test_folder();
     for (w, h, fps, seconds, audio) in [(640, 360, 30, 2, false), (1920, 1080, 60, 5, true)] {
         let path = dir.join(format!("native-{h}.mp4"));
+        let _ = std::fs::remove_file(path.with_extension("share.mp4"));
         let mut pixels = pattern(w as usize, h as usize);
         let size = (w, h);
         let t = Instant::now();
