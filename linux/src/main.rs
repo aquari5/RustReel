@@ -104,16 +104,17 @@ fn request(
     }
 }
 
-fn run(root: PathBuf) -> io::Result<()> {
+const ADAPTER: &str = concat!(
+    include_str!("../media.py"),
+    "\n",
+    include_str!("../shortcuts.py"),
+    "\n",
+    include_str!("../desktop.py"),
+);
+
+fn run(root: PathBuf, program: &str) -> io::Result<()> {
     let mut child = Command::new("python3")
-        .args([
-            "-I",
-            "-B",
-            "-u",
-            "-c",
-            include_str!("../desktop.py"),
-            &path(&root)?,
-        ])
+        .args(["-I", "-B", "-u", "-c", program, &path(&root)?])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -145,11 +146,27 @@ fn main() -> io::Result<()> {
         .parent()
         .unwrap()
         .join("Recordings");
-    run(root)
+    run(root, ADAPTER)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Uses a disposable desktop with synthetic video and audio"]
+    fn desktop() -> io::Result<()> {
+        if std::env::var("RUSTREEL_TEST_DESKTOP").as_deref() != Ok("1") {
+            return Err(io::Error::other(
+                "Run scripts/test-linux-desktop.sh in a disposable session.",
+            ));
+        }
+        let root = std::env::current_dir()?.join(".local/desktop-tests/Linux/Recordings");
+        std::fs::create_dir_all(&root)?;
+        let test = format!(
+            "__name__='rustreel_test'\n{ADAPTER}\n{}",
+            include_str!("../../tests/linux_desktop.py")
+        );
+        run(root, &test)
+    }
     #[test]
     fn protocol() {
         let mut s = Session::new(

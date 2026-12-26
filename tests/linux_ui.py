@@ -1,76 +1,176 @@
-"""Contract tests for the GTK state machine using in-memory portal and media doubles."""
-import runpy
+"""Fast desktop contract tests. Real X11 and portal captures run separately."""
+from pathlib import Path
+import os
 import sys
+import shutil
+import subprocess
 import types
 import unittest
 from unittest.mock import Mock, patch
-from pathlib import Path
 
 gi = types.ModuleType("gi")
-gi.require_version = lambda *_:None
+gi.require_version = lambda *_: None
 repo = types.ModuleType("gi.repository")
-repo.Gtk, repo.Gdk, repo.Gio, repo.GLib, repo.Gst = [Mock() for _ in range(5)]
+repo.Gtk, repo.Gdk, repo.Gio, repo.GLib, repo.Gst, repo.GdkPixbuf = [Mock() for _ in range(6)]
 repo.GLib.Variant = lambda sig, data: (sig, data)
-with patch.dict(sys.modules, {"gi":gi, "gi.repository":repo}), patch.object(sys, "argv", ["test","/fake"]):
-    adapter = runpy.run_path(str(Path(__file__).resolve().parents[1] / "linux/desktop.py"))
-Desktop = adapter["Desktop"]
+root = Path(__file__).resolve().parents[1]
+adapter = {"__name__": "adapter"}
+with patch.dict(sys.modules, {"gi": gi, "gi.repository": repo}), patch.object(sys, "argv", ["test", "/fake"]):
+    for name in ("media", "shortcuts", "desktop"):
+        file = root / "linux" / f"{name}.py"
+        exec(compile(file.read_bytes(), str(file), "exec"), adapter)
+Desktop, Portal = adapter["Desktop"], adapter["Portal"]
 
 
-class TestUI(unittest.TestCase):
+class TestAdapter(unittest.TestCase):
     def setUp(self):
-        self.app = Desktop()
-        self.app.bus.get_unique_name.return_value = ":1.19"
-        self.rust=Mock(return_value="/fake/RustReel.mp4")
-        self.patcher=patch.dict(Desktop.toggle.__globals__,{"rust":self.rust})
-        self.patcher.start()
-        self.addCleanup(self.patcher.stop)
+        self.bus = Mock()
+        self.bus.get_unique_name.return_value = ":1.19"
+        self.fail = Mock()
+        self.portal = Portal(self.bus, adapter["CAST"], self.fail)
+        self.rust = Mock(return_value="/fake/RustReel.mp4")
+        patcher = patch.dict(adapter, {"rust": self.rust})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def test_select_cancel(self):
-        self.app.toggle()
-        self.assertEqual(self.app.state,"selecting")
-        callback=self.app.bus.signal_subscribe.call_args.args[-1]
-        params=Mock()
-        params.unpack.return_value=(1,{})
-        callback(None,None,None,None,None,params)
-        self.assertEqual(self.app.state,"idle")
+    def app(self, state="idle"):
+        app = Desktop.__new__(Desktop)
+        app.state = state
+        app.portal = self.portal
+        app.bus = self.bus
+        app.quitting = app.pressed = app.held = False
+        app.graph = app.timer = app.finalizer = app.poll = app.tray = None
+        app.fd = app.last = app.picker = app.bar = app.xkey = None
+        app.x11 = False
+        app.mode = 0
+        for field in ("status", "settings", "controls", "button", "window", "cursor", "review",
+                      "auto", "quality", "rate", "cap", "hold", "capsule", "keys"):
+            setattr(app, field, Mock())
+        app.options = Mock(return_value=[1920,30,0,1,1,0,1])
+        app.portal.failed = app.reset
+        return app
+
+    def request(self):
+        ok = Mock()
+        self.portal.create(ok, Mock())
+        cb = self.bus.signal_subscribe.call_args.args[-1]
+        path = self.portal.pending
+        response = Mock()
+        invoke = lambda: cb(None, None, path, None, None, response)
+        return ok, response, invoke
+
+    def test_denial_never_starts_another_source(self):
+        ok, response, invoke = self.request()
+        response.unpack.return_value = (2, {})
+        invoke()
+        self.fail.assert_called_once_with("The portal denied the request.")
+        ok.assert_not_called()
+        self.rust.assert_not_called()
+
+    def test_cancel_stale_response(self):
+        ok, response, invoke = self.request()
+        self.portal.close()
+        response.unpack.return_value = (0, {"session_handle": "/session"})
+        invoke()
+        ok.assert_not_called()
+        self.assertIsNone(self.portal.session)
+        self.bus.signal_unsubscribe.assert_called_once()
+
+    def test_pick_only_requested_source(self):
+        app = self.app("selecting")
+        app.portal.session = "/test"
+        app.mode = 1
+        app.cursor.get_active.return_value = False
+        self.bus.call_sync.return_value.unpack.return_value = (3,)
+        app.created()
+        args = self.bus.call_sync.call_args.args
+        self.assertEqual(args[3], "SelectSources")
+        opts = args[4][1][1]
+        self.assertEqual(opts["types"], ("u", 2))
+        self.assertEqual(opts["cursor_mode"], ("u", 1))
+        self.assertEqual(opts["multiple"], ("b", False))
+
+    def test_unsupported_portal(self):
+        app = self.app("selecting")
+        app.mode = 1
+        self.bus.call_sync.return_value.unpack.return_value = (1,)
+        with self.assertRaises(RuntimeError):
+            app.created()
+
+    def test_early_release_aborts_pending_start(self):
+        app = self.app("selecting")
+        app.pressed = app.held = True
+        app.shortcut(False)
+        self.assertEqual(app.state, "idle")
         self.rust.assert_called_once_with("ABORT")
-        self.app.button.set_sensitive.assert_called_with(True)
 
-    def test_no_duplicates(self):
-        self.app.toggle()
-        n=self.app.bus.call_sync.call_count
-        self.app.toggle()
-        self.assertEqual(self.app.bus.call_sync.call_count,n)
-
-    def test_stop_and_finalize(self):
-        self.app.state="active"
-        self.app.pipeline=Mock()
-        self.app.toggle()
-        self.assertEqual(self.app.state,"saving")
+    def test_repeat_key_ignored_and_release_stops_once(self):
+        app = self.app("active")
+        app.held = app.pressed = True
+        app.graph = Mock()
+        app.shortcut(True)
+        app.shortcut(False)
+        app.shortcut(False)
+        app.graph.stop.assert_called_once()
         self.rust.assert_called_once_with("STOP")
-        with patch("shutil.which",return_value=None):
-            self.app.on_message(self.app.pipeline.get_bus(),types.SimpleNamespace(type=repo.Gst.MessageType.EOS))
-        self.assertEqual(self.app.state,"idle")
-        self.assertEqual([x.args[0] for x in self.rust.call_args_list],["STOP","FINISH","ABORT"])
+        self.assertEqual(app.state, "saving")
 
     def test_error_keeps_partial(self):
-        self.app.state="active"
-        self.app.pipeline=Mock()
-        msg=types.SimpleNamespace(type=repo.Gst.MessageType.ERROR,parse_error=lambda:("read error",None))
-        self.app.on_message(self.app.pipeline.get_bus(),msg)
-        self.assertEqual(self.app.state,"idle")
+        app = self.app("active")
+        graph = app.graph = Mock()
+        msg = types.SimpleNamespace(type=repo.Gst.MessageType.ERROR, parse_error=lambda: ("read error", "debug"))
+        app.on_message(graph.bus, msg)
+        graph.close.assert_called_once()
+        self.assertEqual(app.state, "idle")
         self.rust.assert_called_once_with("ABORT")
-        self.app.status.set_text.assert_called_with("read error")
+        app.status.set_text.assert_called_with("read error")
 
     def test_close_when_busy(self):
-        self.app.state="active"
-        self.app.pipeline=Mock()
-        self.app.close()
-        self.assertTrue(self.app.quitting)
-        self.assertEqual(self.app.state,"saving")
-        self.app.on_timeout()
-        self.assertEqual(self.app.state,"idle")
+        app = self.app("active")
+        app.graph = Mock()
+        app.close()
+        self.assertTrue(app.quitting)
+        self.assertEqual(app.state, "saving")
+        app.timeout()
+        self.assertEqual(app.state, "idle")
         repo.Gtk.main_quit.assert_called()
 
-if __name__ == '__main__':
+    def test_failed_export_never_touches_clipboard(self):
+        app = self.app("saving")
+        app.last = Path("/fake/original.mp4")
+        app.has_audio = app.auto_copy = True
+        app.size, app.fps, app.mb = (1920, 1080), 30, 5
+        copy = Mock()
+        with patch.dict(adapter, {"share_file": Mock(side_effect=RuntimeError("Too long")), "copy_clip": copy}):
+            app.export()
+        copy.assert_not_called()
+        args = repo.GLib.idle_add.call_args.args
+        self.assertEqual(args[1], app.last)
+        self.assertIn("Clipboard unchanged", args[2])
+
+    def test_coordinates_are_clipped_and_scaled(self):
+        rect = adapter["clip_rect"]
+        self.assertEqual(rect((900, 600), (-1, 25), (800, 450), (1600, 900)), (0, 50, 1600, 850))
+        self.assertEqual(rect((8, 8), (8, 8), (10, 10), (200, 200)), (160, 160, 0, 0))
+
+    def test_audio_off_never_probes_hardware(self):
+        with patch("subprocess.check_output") as run:
+            self.assertEqual(adapter["audio_devices"](False, False), [])
+            run.assert_not_called()
+
+    def test_default_monitor_is_not_a_microphone(self):
+        with patch("shutil.which", return_value="pactl"), patch("subprocess.check_output",
+                  side_effect=["1\tspeaker.monitor\ttest", "speaker.monitor"]):
+            with self.assertRaises(RuntimeError):
+                adapter["audio_devices"](False, True)
+
+    def test_file_uri_is_escaped(self):
+        with patch.dict(os.environ, {"DISPLAY": ":1", "WAYLAND_DISPLAY": ""}), \
+                patch("shutil.which", return_value="xclip"), patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(adapter["copy_clip"](Path("/tmp/a b#1.mp4")))
+            self.assertEqual(run.call_args.kwargs["input"], b"file:///tmp/a%20b%231.mp4\r\n")
+
+
+if __name__ == "__main__":
     unittest.main()

@@ -48,9 +48,9 @@ try {
     [RR]::Click($h,6)
     Wait-RustReel { [RR]::Text($h,8) -match 'Select' } 'region mode'
     [RR]::Click($h,8)
-    Wait-RustReel { [RR]::FindWindow('RustReel.Region',$null) -ne [IntPtr]::Zero } 'region overlay'
+    Wait-RustReel { [RR]::FindWindow('RustReel.Region','Select a region') -ne [IntPtr]::Zero } 'region overlay'
     Start-Sleep -Milliseconds 200
-    [RR]::Drag([RR]::FindWindow('RustReel.Region',$null))
+    [RR]::Drag([RR]::FindWindow('RustReel.Region','Select a region'))
     Wait-RustReel { [RR]::Text($h,22) -match '640.*360' } 'region geometry'
     [RR]::Click($h,1)
     Wait-RustReel { [RR]::Text($h,1) -eq 'Stop' } 'recording'
