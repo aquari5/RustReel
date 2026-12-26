@@ -113,7 +113,13 @@ const ADAPTER: &str = concat!(
 );
 
 fn run(root: PathBuf, program: &str) -> io::Result<()> {
-    let mut child = Command::new("python3")
+    let mut adapter = Command::new("python3");
+    // Prevent per-thread glibc arenas from retaining a full set of frame buffers
+    // after each clip on high-core-count desktops. Respect explicit overrides.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        adapter.env("MALLOC_ARENA_MAX", "4");
+    }
+    let mut child = adapter
         .args(["-I", "-B", "-u", "-c", program, &path(&root)?])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

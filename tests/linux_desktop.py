@@ -195,6 +195,12 @@ if ui.direct():
 else:
     record("portal", 0, 30, (False, False), hotkey=False)
     record("portal-region", 2, 30, (False, False), hotkey=False)
+    if os.environ.get("RUSTREEL_BENCH"):
+        for iteration in range(3):
+            record("portal-display-30", 0, 30, (True, True), hotkey=False, bench=True,
+                   expected=(1280, 720), copy=True)
+            record("portal-region-60", 2, 60, (True, False), hotkey=False, bench=True,
+                   expected=(640, 360))
 if ui.xkey:
     ui.xkey.close()
 ui.keys.close()

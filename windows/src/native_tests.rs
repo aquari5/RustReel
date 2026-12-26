@@ -181,77 +181,126 @@ fn live_window_and_region() -> Result<(), Error> {
             width: 576,
             height: 324,
         };
-        for (case, source, fps, expected) in [
-            ("window", Source::Window(window), 30, (640, 360)),
-            (
-                "region",
-                Source::Display(display, Some(crop)),
-                60,
-                (576, 324),
-            ),
-        ] {
-            render(0);
-            let (tx, rx) = mpsc::channel();
-            let stop = Arc::new(AtomicBool::new(false));
-            let started = Instant::now();
-            let job = Job {
-                root: test_folder().join(case),
-                source,
-                prefs: Preferences {
-                    cursor: false,
-                    fps,
-                    ..Default::default()
-                },
-                inputs: Inputs::default(),
-                stop: stop.clone(),
-                notices: tx,
-            };
-            let worker = thread::spawn(move || capture::record(job));
-            let mut ready = None;
-            let mut end = None;
-            let mut msg = MSG::default();
-            while !worker.is_finished() {
-                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+        for iteration in 1..=3 {
+            for (case, source, fps, expected) in [
+                ("window", Source::Window(window), 30, (640, 360)),
+                (
+                    "region",
+                    Source::Display(display, Some(crop)),
+                    60,
+                    (576, 324),
+                ),
+            ] {
+                render(0);
+                let (tx, rx) = mpsc::channel();
+                let stop = Arc::new(AtomicBool::new(false));
+                let started = Instant::now();
+                let job = Job {
+                    root: test_folder().join(case),
+                    source,
+                    prefs: Preferences {
+                        cursor: false,
+                        fps,
+                        ..Default::default()
+                    },
+                    inputs: Inputs::default(),
+                    stop: stop.clone(),
+                    notices: tx,
+                };
+                let worker = thread::spawn(move || capture::record(job));
+                let mut ready = None;
+                let (mut cpu, mut peak, mut usage) = (0.0, 0usize, 0.0);
+                let mut end = None;
+                let mut msg = MSG::default();
+                while !worker.is_finished() {
+                    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    if let Ok(Notice::Ready(_)) = rx.try_recv() {
+                        cpu = resources().0;
+                        ready = Some(Instant::now())
+                    }
+                    if ready.is_some() && end.is_none() {
+                        let (now, rss) = resources();
+                        peak = peak.max(rss);
+                        usage = now - cpu;
+                    }
+                    if ready.is_some_and(|t| t.elapsed() >= Duration::from_secs(4)) && end.is_none()
+                    {
+                        stop.store(true, Ordering::Release);
+                        end = Some(Instant::now());
+                    }
+                    if started.elapsed() > Duration::from_secs(30) {
+                        stop.store(true, Ordering::Release);
+                        return Err("Timed out waiting for screen capture".into());
+                    }
+                    render((started.elapsed().as_millis() / 2) as i32);
+                    thread::sleep(Duration::from_millis(8));
                 }
-                if let Ok(Notice::Ready(_)) = rx.try_recv() {
-                    ready = Some(Instant::now())
-                }
-                if ready.is_some_and(|t| t.elapsed() >= Duration::from_secs(4)) && end.is_none() {
-                    stop.store(true, Ordering::Release);
-                    end = Some(Instant::now());
-                }
-                if started.elapsed() > Duration::from_secs(30) {
-                    stop.store(true, Ordering::Release);
-                    return Err("Timed out waiting for screen capture".into());
-                }
-                render((started.elapsed().as_millis() / 2) as i32);
-                thread::sleep(Duration::from_millis(8));
-            }
-            let clip = worker.join().unwrap()?;
-            let saved = Instant::now();
-            assert!(clip.warning.is_none(), "{:?}", clip.warning);
-            let info = inspect_movie(&clip.file)?;
-            let setup = ready
-                .ok_or("Recording did not start")?
-                .duration_since(started);
-            let finish = saved.duration_since(end.ok_or("Recording ended too early")?);
-            println!("CAPTURE case={case} size={:?} fps={fps} frames={} skipped={} start_ms={} capture_ms={} save_ms={} bytes={} duration_ms={}",
+                let clip = worker.join().unwrap()?;
+                let saved = Instant::now();
+                assert!(clip.warning.is_none(), "{:?}", clip.warning);
+                let info = inspect_movie(&clip.file)?;
+                let setup = ready
+                    .ok_or("Recording did not start")?
+                    .duration_since(started);
+                let finish = saved.duration_since(end.ok_or("Recording ended too early")?);
+                println!("CAPTURE case={case} size={:?} fps={fps} frames={} skipped={} start_ms={} capture_ms={} save_ms={} bytes={} duration_ms={}",
                 clip.size,clip.frames,clip.skipped,setup.as_millis(),clip.elapsed.as_millis(),
                 finish.as_millis(),clip.file.metadata()?.len(),info.millis);
-            println!(
-                "SOURCE case={case} received={} limited={} skipped={}",
-                clip.received, clip.limited, clip.skipped
-            );
-            assert_eq!(clip.size, expected);
-            assert!(!info.audio);
-            assert!(info.millis.abs_diff(4000) < 250);
-            assert!(clip.frames > 5 && clip.frames <= 4 * fps as u64 + 4);
-            std::fs::copy(&clip.file, test_folder().join(format!("{case}.mp4")))?;
+                println!(
+                    "SOURCE case={case} received={} limited={} skipped={}",
+                    clip.received, clip.limited, clip.skipped
+                );
+                println!("WINDOWS case={case} iteration={iteration} width={} height={} frames={} duration_ms={} target_fps={fps} received={} limited={} skipped={} start_ms={} save_ms={} bytes={} cpu_one_core_pct={:.1} peak_rss_mib={:.1}",
+                clip.size.0,clip.size.1,clip.frames,info.millis,clip.received,clip.limited,clip.skipped,setup.as_millis(),finish.as_millis(),clip.file.metadata()?.len(),100.*usage/clip.elapsed.as_secs_f64(),peak as f64/1048576.);
+                assert_eq!(clip.size, expected);
+                assert!(!info.audio);
+                assert!(info.millis.abs_diff(4000) < 250);
+                assert!(clip.frames > 5 && clip.frames <= 4 * fps as u64 + 4);
+                std::fs::copy(&clip.file, test_folder().join(format!("{case}.mp4")))?;
+            }
         }
         DestroyWindow(hwnd);
         UnregisterClassW(title.as_ptr(), instance);
     }
     Ok(())
+}
+
+// Exclude the fixture drawing thread from process CPU. Working set includes
+// the entire test process. Both values are sampled while recording is active.
+fn resources() -> (f64, usize) {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::{
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::*,
+        },
+    };
+    unsafe {
+        let process = GetCurrentProcess();
+        let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+        let mut a = FILETIME::default();
+        let mut b = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        assert_ne!(
+            GetProcessTimes(process, &mut a, &mut b, &mut kernel, &mut user),
+            0
+        );
+        let all = ticks(kernel) + ticks(user);
+        assert_ne!(
+            GetThreadTimes(GetCurrentThread(), &mut a, &mut b, &mut kernel, &mut user),
+            0
+        );
+        let fixture = ticks(kernel) + ticks(user);
+        let mut stats = PROCESS_MEMORY_COUNTERS::default();
+        let bytes = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        assert_ne!(K32GetProcessMemoryInfo(process, &mut stats, bytes), 0);
+        (
+            all.saturating_sub(fixture) as f64 / 10_000_000.,
+            stats.WorkingSetSize,
+        )
+    }
 }

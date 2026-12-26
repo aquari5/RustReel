@@ -138,6 +138,15 @@ def x11_sources(window, mode):
                     break
             except (TypeError, ValueError):
                 pass
+        if not name and shutil.which("xprop"):
+            try:
+                fields = subprocess.check_output(
+                    ["xprop", "-id", hex(xid), "_NET_WM_NAME", "WM_NAME"],
+                    timeout=.3, stderr=subprocess.DEVNULL).decode("utf-8", "replace")
+                name = next((line.split(" = ", 1)[1].strip('"') for line in fields.splitlines()
+                             if " = " in line), "")
+            except (OSError, subprocess.SubprocessError):
+                pass
         title = name or f"Window 0x{xid:x}"
         output.append((title[:46], {"xid": xid}, client))
     return output
@@ -355,7 +364,37 @@ class Desktop:
                 self.key_bound("Ctrl + Shift + R")
             except Exception:
                 self.shortcuts.set_text("Shortcut unavailable   ·   use Record")
+        self.install_tray()
         self.refresh()
+
+    def install_tray(self):
+        import cairo
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 34, 34)
+        logo(None, cairo.Context(surface))
+        icon = Gdk.pixbuf_get_from_surface(surface, 0, 0, 34, 34)
+        self.window.set_icon(icon)
+        # A legacy XEmbed tray is optional. Never hide the window on close
+        # unless a host has actually embedded this icon.
+        if self.x11 and hasattr(Gtk, "StatusIcon"):
+            self.tray = Gtk.StatusIcon.new_from_pixbuf(icon)
+            self.tray.set_tooltip_text("RustReel")
+            self.tray.connect("activate", lambda *_: self.window.present())
+            self.tray.connect("popup-menu", self.tray_menu)
+            self.tray.set_visible(True)
+
+    def tray_menu(self, icon, button, timestamp):
+        menu = Gtk.Menu()
+        caption = "Stop" if self.state == "active" else "Record"
+        for name, callback in [(caption, self.toggle), ("Open recordings", self.folder),
+                               ("Quit RustReel", self.quit)]:
+            entry = Gtk.MenuItem(label=name)
+            entry.connect("activate", callback)
+            if name == caption:
+                entry.set_sensitive(self.state in ("idle", "ready", "active"))
+            menu.append(entry)
+        self.tray_popup = menu
+        menu.show_all()
+        menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, timestamp)
 
     def direct(self):
         return self.x11 and not self.portal_choice.get_active()
@@ -576,7 +615,7 @@ class Desktop:
             SERVICE, OBJECT, CAST, "OpenPipeWireRemote", V("(oa{sv})", (self.portal.session, {})),
             None, Gio.DBusCallFlags.NONE, 10000, None, None)
         self.fd = fds.get(handle.unpack()[0])
-        props = {"fd": self.fd, "do-timestamp": True}
+        props = {"fd": self.fd, "do-timestamp": False, "provide-clock": False}
         if metadata.get("pipewire-serial"):
             props["target-object"] = str(metadata["pipewire-serial"])
         else:
@@ -584,7 +623,8 @@ class Desktop:
         self.probe("pipewiresrc", props)
 
     def probe(self, source, props):
-        self.graph = CaptureGraph(source, props, self.mode == 2, self.on_message, self.options()[1])
+        factory = PortalGraph if source == "pipewiresrc" else CaptureGraph
+        self.graph = factory(source, props, self.mode == 2, self.on_message, self.options()[1])
         self.deadline = time.monotonic() + 12
         self.poll = GLib.timeout_add(45, self.snapshot)
 
@@ -695,6 +735,8 @@ class Desktop:
         text = "●   %02d:%02d    %.1f MB" % (*divmod(seconds, 60), size)
         self.window.set_title("RustReel  ·  " + text)
         self.status.set_text(text)
+        if self.tray:
+            self.tray.set_tooltip_text("RustReel  ·  " + text)
         if self.bar:
             self.clock.set_text(text)
         if self.direct() and self.mode == 1 and self.client.is_destroyed():
@@ -786,6 +828,8 @@ class Desktop:
         self.button.set_label("Record")
         self.status.set_text(text)
         self.window.set_title("RustReel")
+        if self.tray:
+            self.tray.set_tooltip_text("RustReel")
         self.review.set_visible(self.last is not None)
         self.window.deiconify()
         self.window.present()
@@ -806,6 +850,8 @@ class Desktop:
             self.keys.close()
             if self.xkey:
                 self.xkey.close()
+            if self.tray:
+                self.tray.set_visible(False)
             Gtk.main_quit()
         elif self.state != "saving":
             self.reset()
