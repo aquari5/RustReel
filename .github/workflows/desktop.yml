@@ -46,3 +46,7 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: imageio-ffmpeg==0.6.0
           python tests/windows_decode.py
+      - name: Exercise the Windows control panel and file clipboard
+        shell: powershell
+        timeout-minutes: 3
+        run: ./tests/windows-ui.ps1

@@ -72,6 +72,8 @@ pub struct Clip {
     pub elapsed: Duration,
     pub size: (u32, u32),
     pub skipped: u64,
+    pub received: u64,
+    pub limited: u64,
 }
 
 #[derive(Default)]
@@ -81,8 +83,11 @@ struct Slots {
     spare: Option<Vec<u8>>,
     size: (u32, u32),
     skipped: u64,
+    received: u64,
+    limited: u64,
 }
 struct Setup {
+    worker: thread::Thread,
     prefs: Preferences,
     crop: Option<Region>,
     slots: Arc<Mutex<Slots>>,
@@ -170,8 +175,13 @@ impl GraphicsCaptureApiHandler for Capture {
             return Ok(());
         }
         let pts = frame.timestamp()?.Duration;
-        if pts + 5000 < self.due {
-            return Ok(());
+        {
+            let mut stats = self.setup.slots.lock().unwrap();
+            stats.received += 1;
+            if pts + 5000 < self.due {
+                stats.limited += 1;
+                return Ok(());
+            }
         }
         let interval = 10_000_000 / self.setup.prefs.fps as i64;
         self.due = if pts > self.due + interval {
@@ -217,6 +227,8 @@ impl GraphicsCaptureApiHandler for Capture {
             slots.skipped += 1;
             slots.spare = Some(old);
         }
+        drop(slots);
+        self.setup.worker.unpark();
         Ok(())
     }
 }
@@ -256,6 +268,7 @@ fn run<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
             prefs: job.prefs,
             crop,
             slots: slots.clone(),
+            worker: thread::current(),
         },
     );
     let control = Capture::start_free_threaded(settings)
@@ -287,7 +300,8 @@ fn run<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
             Some(format!("Original saved. {e} Clipboard unchanged.")),
         ),
     };
-    let skipped = slots.lock().unwrap().skipped;
+    let stats = slots.lock().unwrap();
+    let (skipped, received, limited) = (stats.skipped, stats.received, stats.limited);
     Ok(Clip {
         file,
         warning,
@@ -295,6 +309,8 @@ fn run<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
         elapsed,
         size,
         skipped,
+        received,
+        limited,
     })
 }
 
@@ -317,7 +333,7 @@ fn encode(
         if size.0 > 0 {
             break size;
         }
-        thread::sleep(Duration::from_millis(5));
+        thread::park_timeout(Duration::from_millis(20));
     };
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
@@ -332,6 +348,8 @@ fn encode(
     let mut current = {
         let mut slots = shared.lock().unwrap();
         slots.skipped = 0;
+        slots.received = 1;
+        slots.limited = 0;
         slots.latest.take().ok_or("Missing initial frame.")?
     };
     let start = Instant::now();
@@ -345,13 +363,14 @@ fn encode(
         let delta = now - pts;
         // Keep variable-frame-rate timestamps. Static desktops still get
         // periodic samples, allowing the muxer to interleave a live audio track.
-        let next = if !done && delta >= interval - 5000 {
+        // The capture callback already rate-limits WGC timestamps.
+        let next = if !done && delta > 0 {
             shared.lock().unwrap().latest.take()
         } else {
             None
         };
         if done || next.is_some() || delta >= 2_500_000 {
-            let duration = delta.max(if frames == 0 { interval } else { 1 });
+            let duration = delta.max(if done && frames == 0 { interval } else { 1 });
             writer.frame(&current, pts, duration)?;
             pts += duration;
             frames += 1;
@@ -363,7 +382,11 @@ fn encode(
         if done {
             break;
         }
-        thread::sleep(Duration::from_millis(2));
+        thread::park_timeout(Duration::from_millis(if job.inputs.enabled() {
+            10
+        } else {
+            20
+        }));
     }
     let elapsed = start.elapsed();
     session.stop();

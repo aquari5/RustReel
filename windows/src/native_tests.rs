@@ -240,6 +240,10 @@ fn live_window_and_region() -> Result<(), Error> {
             println!("CAPTURE case={case} size={:?} fps={fps} frames={} skipped={} start_ms={} capture_ms={} save_ms={} bytes={} duration_ms={}",
                 clip.size,clip.frames,clip.skipped,setup.as_millis(),clip.elapsed.as_millis(),
                 finish.as_millis(),clip.file.metadata()?.len(),info.millis);
+            println!(
+                "SOURCE case={case} received={} limited={} skipped={}",
+                clip.received, clip.limited, clip.skipped
+            );
             assert_eq!(clip.size, expected);
             assert!(!info.audio);
             assert!(info.millis.abs_diff(4000) < 250);
