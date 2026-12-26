@@ -25,6 +25,33 @@ func hotKeyHandler(
   recorder.key(GetEventKind(event) == UInt32(kEventHotKeyPressed))
   return noErr
 }
+final class CapturePanel: NSWindow {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { true }
+
+  static func make() -> CapturePanel {
+    let size = NSSize(width: PanelSize.width, height: PanelSize.height)
+    let visible = NSScreen.main?.visibleFrame ?? NSRect(origin: .zero, size: size)
+    let point = NSPoint(x: round(visible.midX - size.width / 2), y: visible.minY + 36)
+    let window = CapturePanel(
+      contentRect: NSRect(origin: point, size: size),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.title = "RustReel"
+    window.isMovableByWindowBackground = true
+    window.isRestorable = false
+    window.isReleasedWhenClosed = false
+    window.level = .floating
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = true
+    window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    let panel = NSHostingView(rootView: Dashboard(model: recorder))
+    panel.sizingOptions = []
+    window.contentView = panel
+    recorder.window = window
+    return window
+  }
+}
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var window: NSWindow!
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,28 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     menus.addItem(
       withTitle: "Hide RustReel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     menus.addItem(
-      withTitle: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+      withTitle: "Close window", action: #selector(closePanel), keyEquivalent: "w").target = self
     menus.addItem(.separator())
     menus.addItem(
       withTitle: "Quit RustReel", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
     root.submenu = menus
     app.mainMenu = bar
-    window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 406, height: 548),
-      styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered,
-      defer: false)
-    window.title = "RustReel"
-    window.titleVisibility = .hidden
-    window.titlebarAppearsTransparent = true
-    window.isMovableByWindowBackground = true
-    window.isRestorable = false
-    window.isReleasedWhenClosed = false
+    window = CapturePanel.make()
     window.delegate = self
-    window.appearance = NSAppearance(named: .darkAqua)
-    window.contentView = NSHostingView(rootView: Dashboard(model: recorder).ignoresSafeArea())
-    window.center()
-    recorder.window = window
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     recorder.status = status
     status.button?.image = NSImage(
@@ -81,8 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       recorder.hotkey = false
       recorder.message = "⌃⇧R is unavailable. Use the Record button."
     }
+    recorder.fitPanel(detail: recorder.message != nil)
     recorder.show()
   }
+  @objc func closePanel() { window.close() }
   @objc func click() {
     if recorder.phase == 2 {
       recorder.stop()
@@ -129,6 +145,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     app.run()
   }
+  if CommandLine.arguments.last == "--toolbar-test" {
+    let inspector = ToolbarTest()
+    app.setActivationPolicy(.accessory)
+    app.delegate = inspector
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+      print("Toolbar test timed out")
+      exit(2)
+    }
+    app.run()
+  }
   let tester = Smoke()
   app.delegate = tester
   app.setActivationPolicy(.accessory)
@@ -136,11 +162,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 #else
   if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--render" {
     let dir = URL(fileURLWithPath: CommandLine.arguments[2])
-    app.appearance = NSAppearance(named: .darkAqua)
+    app.appearance = NSAppearance(named: .aqua)
     func draw<V: View>(_ view: V, _ width: Int, _ height: Int, _ name: String) throws {
       let v = NSHostingView(rootView: view)
       let frame = NSRect(x: 0, y: 0, width: width, height: height)
       let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+      w.isOpaque = false
+      w.backgroundColor = .clear
+      w.appearance = app.appearance
       w.contentView = v
       v.frame = frame
       v.layoutSubtreeIfNeeded()
@@ -157,13 +186,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     try draw(ProjectBanner(), 640, 210, "banner")
     try draw(Reel(), 256, 256, "logo")
     try draw(BrandIcon(), 1024, 1024, "icon")
-    try draw(Dashboard(model: recorder), 406, 548, "dashboard")
+    let width = Int(PanelSize.width)
+    let height = Int(PanelSize.height)
+    let expanded = height + Int(PanelSize.detail)
+    try draw(Dashboard(model: recorder), width, height, "dashboard")
+    let options = RecordingOptions(model: recorder).background(Color(nsColor: .windowBackgroundColor))
+    let optionHeight = Int(ceil(NSHostingView(rootView: options).fittingSize.height))
+    try draw(options, 298, optionHeight, "options")
+    app.appearance = NSAppearance(named: .darkAqua)
+    try draw(Dashboard(model: recorder), width, height, "dark")
     recorder.maxMB = 10
     recorder.last = dir.appendingPathComponent("test.mp4")
     recorder.metadata = "00:08  ·  1.4 MB  ·  MP4"
     recorder.copied = true
     recorder.audio = true
-    try draw(Dashboard(model: recorder), 406, 548, "done")
+    try draw(Dashboard(model: recorder), width, expanded, "done")
+    recorder.message = "Allow screen recording, then reopen RustReel."
+    recorder.permissions = true
+    recorder.exampleDisplay = "A very long source title that cannot fit in a toolbar item"
+    try draw(Dashboard(model: recorder), width, expanded, "warning")
     exit(0)
   }
   let delegate = AppDelegate()

@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 source scripts/local-env.sh
 cargo build --offline --release --lib
 swiftc -D SELF_TEST -swift-version 5 -target "$(uname -m)-apple-macosx15.0" -module-cache-path "$CLANG_MODULE_CACHE_PATH" -import-objc-header macos/Bridge.h -O -whole-module-optimization macos/*.swift "$CARGO_TARGET_DIR/release/librustreel.a" -o .local/rr-smoke
+.local/rr-smoke --toolbar-test
 for fps in 30 60;do
  RR_FPS=$fps .local/rr-smoke | tee ".local/smoke-$fps.log"
  video=$(sed -n 's/^FILE //p' ".local/smoke-$fps.log")

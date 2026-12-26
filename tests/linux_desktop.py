@@ -212,7 +212,10 @@ def exercise_toolbar():
     ui.settings.clicked()
     wait(.25)
     assert not ui.options_popover.get_visible()
-    ui.choose.clicked()
+    # A real click provides a GDK trigger event for the native source menu.
+    x, y = ui.window.get_window().get_origin()[-2:]
+    left, top = ui.choose.translate_coordinates(ui.window, 0, 0)
+    shortcut("mousemove", str(x + left + 18), str(y + top + 16), "click", "1")
     wait(.16)
     assert ui.source_menu.get_visible()
     ui.source_menu.get_children()[0].activate()

@@ -6,19 +6,18 @@ struct RecordingCapsule: View {
   var body: some View {
     HStack(spacing: 11) {
       Circle().fill(Color(red: 1, green: 0.23, blue: 0.18)).frame(width: 10, height: 10)
-      Text(model.clock).font(.system(size: 15, weight: .semibold, design: .monospaced))
+      Text(model.clock).font(.system(size: 15, weight: .semibold)).monospacedDigit()
       if !model.written.isEmpty {
         Text(model.written).font(.system(size: 11, weight: .medium)).monospacedDigit()
-          .foregroundStyle(muted)
+          .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
       Button(action: model.stop) {
-        RoundedRectangle(cornerRadius: 3).fill(Color(white: 0.08)).frame(width: 11, height: 11)
-          .frame(width: 30, height: 30).background(accent, in: Circle())
+        RoundedRectangle(cornerRadius: 3).fill(Color.white).frame(width: 11, height: 11)
+          .frame(width: 30, height: 30).background(.red, in: Circle())
       }.buttonStyle(.plain).help("Stop recording").accessibilityLabel("Stop")
     }.padding(.leading, 16).padding(.trailing, 8).frame(width: 205, height: 46)
-      .foregroundStyle(.white).background(Color(white: 0.09), in: Capsule())
-      .overlay(Capsule().strokeBorder(Color.white.opacity(0.13)))
+      .background(PanelSurface(radius: 23)).clipShape(Capsule())
   }
 }
 extension Recorder {

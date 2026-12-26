@@ -172,6 +172,12 @@ def symbol(button, icon, length=22):
             ctx.set_line_width(1.45)
             line((8, 8), (14, 14))
             line((14, 8), (8, 14))
+        elif icon == "success":
+            ctx.set_source_rgb(.19, .76, .39)
+            dot(11, 11, 10)
+            ctx.set_source_rgb(.05, .2, .10)
+            ctx.set_line_width(2)
+            line((6.5, 11), (9.5, 14), (15.5, 7.5))
         elif icon == "play":
             ctx.move_to(5.5, 3.5)
             ctx.line_to(18.5, 11)

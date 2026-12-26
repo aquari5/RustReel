@@ -22,7 +22,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
   var ownerPID: pid_t?
   var capsule: NSPanel?
   var canShowCapsule = false
-  var showCapsule = true
+  @Published var showCapsule = true
   @Published var written = ""
   var area: CGRect?
   var windowName = ""
@@ -99,6 +99,22 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     return
       "\(s.localizedName)   ·   \(Int(s.frame.width*s.backingScaleFactor)) × \(Int(s.frame.height*s.backingScaleFactor))"
   }
+  var shortSource: String {
+    if mode == 2, let area { return "\(Int(area.width)) × \(Int(area.height))" }
+    if mode == 1 { return sourceLabel }
+    return sourceLabel.components(separatedBy: "   ·   ").first ?? sourceLabel
+  }
+  func fitPanel(detail: Bool) {
+    guard let window else { return }
+    let h = PanelSize.height + (detail ? PanelSize.detail : 0)
+    var rect = window.frame
+    rect.size = NSSize(width: PanelSize.width, height: h)
+    if let visible = window.screen?.visibleFrame {
+      rect.origin.y = min(max(visible.minY, rect.minY), visible.maxY - h)
+    }
+    window.setFrame(rect, display: true)
+    window.invalidateShadow()
+  }
   var buttonTitle: String {
     if exporting { return "Compressing…" }
     if busy { return "Selecting…" }
@@ -122,16 +138,6 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
       menu.addItem(action)
     }
     menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-  }
-  func options() {
-    guard phase == 0 && !busy else { return }
-    menu([
-      ((autoCopy ? "✓  " : "") + "Copy after recording", { self.autoCopy.toggle() }),
-      ((showCapsule ? "✓  " : "") + "Show recording controls", { self.showCapsule.toggle() }),
-      ((hold ? "✓  " : "") + "Hold shortcut to record", { self.hold.toggle() }),
-      ("Open recordings", openFolder),
-      ("Quit RustReel", { NSApp.terminate(nil) }),
-    ])
   }
   func openFolder() {
     do {
@@ -190,10 +196,12 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
         self.objectWillChange.send()
         if self.mode == 2 { self.pickArea(s) }
       }
-      if displays.count == 1, let s = displays.first {
+      if mode == 2, displays.count == 1, let s = displays.first {
         set(s)
       } else {
-        menu(displays.map { s in (s.localizedName, { set(s) }) })
+        menu(displays.map { s in
+          ("\(s.localizedName)   ·   \(Int(s.frame.width * s.backingScaleFactor)) × \(Int(s.frame.height * s.backingScaleFactor))", { set(s) })
+        })
       }
     }
   }

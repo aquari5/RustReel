@@ -11,7 +11,7 @@ if [ "${RR_RENDER:-0}" = 1 ]; then
   "$app/Contents/MacOS/RustReel" --render "$PWD/.local/ui"
   cp .local/ui/icon.png docs/icon.png
   cp .local/ui/dashboard.png docs/macOS.png
-  for image in logo done banner capsule; do cp ".local/ui/$image.png" "docs/$image.png"; done
+  for image in logo dark done banner capsule; do cp ".local/ui/$image.png" "docs/$image.png"; done
 fi
 setdir=.local/ui/RustReel.iconset
 mkdir -p "$setdir"

@@ -3,13 +3,9 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne "true") { throw "Use the disposable Windows runner" }
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+Add-Type -TypeDefinition @'
 using System;
 using System.Text;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.IO;
 using System.Runtime.InteropServices;
 public static class RR {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
@@ -19,23 +15,13 @@ public static class RR {
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int l, t, r, b; }
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint options);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
-    public static int Render(IntPtr h, string path) {
+    public static int Height(IntPtr h) {
         Rect r;
         if(!GetClientRect(h, out r) || r.r <= 0 || r.b <= 0)
             throw new Exception("Invalid control panel bounds");
-        using(var image = new Bitmap(r.r,r.b,PixelFormat.Format24bppRgb)) {
-            using(var g = Graphics.FromImage(image)) {
-                var dc = g.GetHdc();
-                try {
-                    if(!PrintWindow(h, dc, 1)) throw new Exception("Window render failed");
-                } finally { g.ReleaseHdc(dc); }
-            }
-            image.Save(path,ImageFormat.Png);
-        }
-        Console.WriteLine("Layout {0} {1} {2}",Path.GetFileName(path),r.r,r.b);
+        Console.WriteLine("Layout {0} {1}",r.r,r.b);
         return (int)Math.Round(r.b * 96.0 / GetDpiForWindow(h));
     }
     public static string Text(IntPtr parent, int id) {
@@ -62,7 +48,7 @@ function Wait-RustReel([scriptblock]$Predicate, [string]$Label) {
         Start-Sleep -Milliseconds 70
     }
 }
-$renders = New-Item -ItemType Directory -Force -Path '.local\toolbar'
+
 $process = Start-Process -FilePath 'dist\Windows\RustReel.exe' -PassThru
 try {
     Wait-RustReel { [RR]::FindWindow('RustReel','RustReel') -ne [IntPtr]::Zero } 'main window'
@@ -70,13 +56,12 @@ try {
     Wait-RustReel { [RR]::Text($h,9) -match 'Off' } 'system audio off'
     if ([RR]::Text($h,10) -notmatch 'Off') { throw 'Microphone enabled by default' }
     Start-Sleep -Milliseconds 300
-    $height = [RR]::Render($h, (Join-Path $renders.FullName 'windows.png'))
+    $height = [RR]::Height($h)
     if ($height -ne 64) { throw "Idle toolbar height $height" }
     if ([RR]::IsWindowVisible([RR]::GetDlgItem($h,16))) { throw 'Unexpected clip tools' }
     [RR]::Click($h,9)
     [RR]::Click($h,10)
     Wait-RustReel { [RR]::Text($h,9) -match 'On' -and [RR]::Text($h,10) -match 'On' } 'audio enabled'
-    [void][RR]::Render($h, (Join-Path $renders.FullName 'windows-audio.png'))
     [RR]::Click($h,9)
     [RR]::Click($h,10)
     Wait-RustReel { [RR]::Text($h,9) -match 'Off' -and [RR]::Text($h,10) -match 'Off' } 'audio disabled'
@@ -99,7 +84,7 @@ try {
     Wait-RustReel { [RR]::Text($h,1) -eq 'Record' } 'finalization'
     Wait-RustReel { [RR]::IsWindowVisible([RR]::GetDlgItem($h,16)) } 'clip tools'
     Start-Sleep -Milliseconds 240
-    $done = [RR]::Render($h, (Join-Path $renders.FullName 'windows-done.png'))
+    $done = [RR]::Height($h)
     if ($done -ne 122) { throw "Result toolbar height $done" }
     if (![RR]::IsWindowEnabled([RR]::GetDlgItem($h,16))) { throw 'No clip to copy' }
     $clip = @(Get-ChildItem 'dist\Windows\Recordings' -File -Filter '*.mp4' -Recurse)

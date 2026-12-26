@@ -1,4 +1,8 @@
 //! DPI-scaled GDI+ drawing for native Win32 buttons. No icon fonts required.
+#[cfg(test)]
+#[path = "toolbar_test.rs"]
+mod toolbar_test;
+
 use super::*;
 use windows_sys::Win32::{
     Graphics::GdiPlus::*,
@@ -335,6 +339,13 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT) {
     let mut align = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
     clear(dc, &r, colors.surface);
     let p = Pen::new(dc, scale, ink);
+    let metadata = if id == STATUS && !bar {
+        title[..len as usize]
+            .iter()
+            .position(|v| *v == b'\n' as u16)
+    } else {
+        None
+    };
     let label = match id {
         RECORD if bar => {
             p.dot(w / 2., h / 2., 15., RED);
@@ -366,6 +377,15 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT) {
             }
             r.left = px(x + 20.);
             true
+        }
+        STATUS if metadata.is_some() => {
+            let y = h / 2.;
+            p.dot(12., y, 10., 0x32bf65);
+            GdipSetPenColor(p.pen, 0xff0e331a);
+            GdipSetPenWidth(p.pen, 2.);
+            p.line(&[(7.5, y), (10.5, y + 3.), (16.5, y - 3.5)]);
+            r.left = px(33.);
+            false
         }
         STATUS => {
             if bar {
@@ -408,7 +428,25 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT) {
         }
     };
     drop(p);
-    if label {
+    if let Some(split) = metadata {
+        SetBkMode(dc, TRANSPARENT as i32);
+        let mut detail = r;
+        detail.top = px(22.);
+        SetTextColor(dc, bgr(colors.muted));
+        DrawTextW(
+            dc,
+            title[split + 1..].as_ptr(),
+            len - split as i32 - 1,
+            &mut detail,
+            align,
+        );
+        let primary = GetDlgItem(GetParent(button), RECORD as i32);
+        SelectObject(dc, SendMessageW(primary, WM_GETFONT, 0, 0) as HGDIOBJ);
+        r.top = px(1.);
+        r.bottom = px(24.);
+        SetTextColor(dc, bgr(colors.text));
+        DrawTextW(dc, title.as_ptr(), split as i32, &mut r, align);
+    } else if label {
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, bgr(ink));
         DrawTextW(dc, title.as_ptr(), len, &mut r, align);

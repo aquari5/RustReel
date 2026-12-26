@@ -140,10 +140,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             EndPaint(hwnd, &paint);
             0
         }
-        WM_PRINTCLIENT if wp != 0 => {
-            paint::surface(hwnd, wp as HDC);
-            0
-        }
         WM_ERASEBKGND => 1,
         WM_DRAWITEM => {
             if lp != 0 {
@@ -330,6 +326,7 @@ unsafe fn run() {
     let mut stop = Arc::new(AtomicBool::new(false));
     let (mut busy, mut closing, mut holding) = (false, false, false);
     let mut last: Option<PathBuf> = None;
+    let mut last_detail = String::new();
     let mut recording: Option<(Instant, PathBuf)> = None;
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -405,15 +402,11 @@ unsafe fn run() {
                                 .arg(path)
                                 .spawn();
                         } else {
-                            text(
-                                hwnd,
-                                STATUS,
-                                if copy_file(hwnd, path) {
-                                    "File copied."
-                                } else {
-                                    "Clipboard unavailable. Try again."
-                                },
-                            );
+                            if copy_file(hwnd, path) {
+                                text(hwnd, STATUS, &format!("File copied.\n{last_detail}"));
+                            } else {
+                                text(hwnd, STATUS, "Clipboard unavailable. Try again.");
+                            }
                         }
                     } else {
                         text(hwnd, STATUS, "File unavailable. Open Recordings.")
@@ -527,7 +520,7 @@ unsafe fn run() {
                         let message = match result {
                             Ok(clip) => {
                                 let size = clip.file.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
-                                let detail = format!(
+                                last_detail = format!(
                                     "{} × {}   ·   {:.1} s   ·   {:.2} MB",
                                     clip.size.0,
                                     clip.size.1,
@@ -540,11 +533,11 @@ unsafe fn run() {
                                     && copy_file(hwnd, &clip.file);
                                 last = Some(clip.file);
                                 let result = if copied {
-                                    "Copied"
+                                    "Copied to clipboard"
                                 } else if prefs.auto_copy {
-                                    "Use Copy file to retry"
+                                    "Saved. Use Copy file to retry"
                                 } else {
-                                    "Saved"
+                                    "Recording saved"
                                 };
                                 debug_assert!(clip.limited <= clip.received);
                                 let timing = if clip.skipped > 0 {
@@ -555,7 +548,8 @@ unsafe fn run() {
                                 } else {
                                     String::new()
                                 };
-                                warning.unwrap_or_else(|| format!("{detail}\n{result}{timing}"))
+                                warning
+                                    .unwrap_or_else(|| format!("{result}\n{last_detail}{timing}"))
                             }
                             Err(e) if e == "Recording canceled." => e,
                             Err(e) => {

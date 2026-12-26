@@ -209,6 +209,10 @@ class Desktop:
         info.set_size_request(-1, 57)
         info.set_margin_start(20)
         info.set_margin_end(12)
+        self.success = symbol(info, "success", 24)
+        self.success.set_margin_end(6)
+        info.add(self.success)
+        self.clip_detail = ""
         self.status = Gtk.Label(xalign=0)
         self.status.set_line_wrap(True)
         self.status.set_max_width_chars(40)
@@ -352,6 +356,7 @@ class Desktop:
         self.status.set_tooltip_text(message or None)
         show = bool(message) and self.state not in ("active", "saving")
         self.details.set_visible(show)
+        self.success.set_visible(bool(self.clip_detail and message.endswith("\n" + self.clip_detail)))
         self.review.set_visible(self.last is not None and self.state == "idle")
         self.dismiss.set_sensitive(self.state in ("idle", "ready"))
         if self.window.get_visible() and self.state in ('idle', 'ready'):
@@ -501,7 +506,10 @@ class Desktop:
     def copy(self, *_):
         if self.last:
             ok = self.last.is_file() and copy_clip(self.last)
-            self.status.set_text("Copied." if ok else "Cannot copy. Install xclip or wl-clipboard.")
+            if ok:
+                self.report("Copied to clipboard")
+            else:
+                self.status.set_text("Cannot copy. Install xclip or wl-clipboard.")
 
     def bind(self, *_):
         self.keys.close()
@@ -818,6 +826,7 @@ class Desktop:
                 self.state = "saving"
                 self.release()
                 self.last = Path(rust("FINISH"))
+                self.duration = max(0, round(time.monotonic() - self.since))
                 self.button.set_sensitive(False)
                 self.status.set_text("Preparing share copy…" if self.mb else "Checking MP4…")
                 threading.Thread(target=self.export, daemon=True).start()
@@ -828,16 +837,27 @@ class Desktop:
         try:
             result = share_file(self.last, self.size, self.fps, self.mb, self.has_audio, rust)
             copied = self.auto_copy and copy_clip(result)
-            text = f"Saved   ·   {result.stat().st_size / 1e6:.2f} MB"
-            if self.auto_copy:
-                text += "   ·   Copied" if copied else "   ·   Copy unavailable"
-            GLib.idle_add(self.saved, result, text)
+            title = "Copied to clipboard" if copied else "Recording saved"
+            if self.auto_copy and not copied:
+                title = "Saved. Use Copy file to retry."
+            detail = "%02d:%02d   ·   %.2f MB   ·   MP4" % (
+                *divmod(self.duration, 60), result.stat().st_size / 1e6)
+            GLib.idle_add(self.saved, result, title, detail)
         except Exception as error:
             GLib.idle_add(self.saved, self.last, f"Original saved. {error} Clipboard unchanged.")
 
-    def saved(self, path, text):
+    def report(self, title):
+        if self.clip_detail:
+            self.status.set_markup(f"<b>{title}</b>\n<small>{self.clip_detail}</small>")
+        else:
+            self.status.set_text(title)
+
+    def saved(self, path, text, detail=""):
         self.last = path
+        self.clip_detail = detail
         self.reset(text)
+        if detail and not self.quitting:
+            self.report(text)
         return False
 
     def release(self):

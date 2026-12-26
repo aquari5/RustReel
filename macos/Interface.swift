@@ -1,11 +1,7 @@
 import AppKit
 import SwiftUI
 
-final class HoverState: ObservableObject { @Published var value = false }
 let accent = Color(red: 1, green: 0.39, blue: 0.18)
-let muted = Color(white: 0.66)
-let panel = Color(white: 0.132)
-let edgeColor = Color.white.opacity(0.095)
 
 struct Reel: View {
   var body: some View {
@@ -54,201 +50,290 @@ struct BrandIcon: View {
   }
 }
 
-struct ToolButton: View {
-  let icon: String
-  let tip: String
-  let action: () -> Void
-  @StateObject private var hovering = HoverState()
+// Keep the panel just large enough for the controls. Expand above the bar,
+// leaving the Record button under the pointer when a clip is finalized.
+enum PanelSize {
+  static let width: CGFloat = 644
+  static let height: CGFloat = 64
+  static let detail: CGFloat = 58
+  static let radius: CGFloat = 25
+}
+
+struct PanelSurface: View {
+  @Environment(\.colorScheme) var scheme
+  @Environment(\.accessibilityReduceTransparency) var solid
+  var radius: CGFloat = PanelSize.radius
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    let tint = scheme == .dark ? Color(white: 0.145) : Color(white: 0.985)
+    shape.fill(tint.opacity(solid ? 1 : 0.80))
+      .background(.regularMaterial, in: shape)
+      .overlay(shape.strokeBorder(.white.opacity(scheme == .dark ? 0.16 : 0.7), lineWidth: 1))
+      .overlay(shape.strokeBorder(.black.opacity(0.10), lineWidth: 0.5))
+  }
+}
+
+final class PanelFlag: ObservableObject { @Published var value = false }
+
+struct PanelButton<Content: View>: View {
+  let name: String
+  let help: String
+  var selected = false
+  var action: () -> Void
+  @ViewBuilder let content: () -> Content
+  @StateObject private var hover = PanelFlag()
+
   var body: some View {
     Button(action: action) {
-      Image(systemName: icon).font(.system(size: 15, weight: .medium))
-        .frame(width: 32, height: 32).foregroundStyle(hovering.value ? Color.white : muted)
-        .background(
-          hovering.value ? Color.white.opacity(0.1) : Color.clear,
-          in: RoundedRectangle(cornerRadius: 8)
-        )
+      content()
+        .frame(minWidth: 36, minHeight: 38)
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).onHover { hovering.value = $0 }.help(tip).accessibilityLabel(tip)
+        .background(
+          Color.primary.opacity(selected ? (hover.value ? 0.15 : 0.105) : (hover.value ? 0.07 : 0)),
+          in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+    }
+    .buttonStyle(.plain)
+    .onHover { hover.value = $0 }
+    .help(help)
+    .accessibilityLabel(name)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 
-struct SourceTile: View {
-  let icon: String
-  let title: String
-  let active: Bool
-  let choose: () -> Void
-  @StateObject private var hovering = HoverState()
+struct IconAction: View {
+  let symbol: String
+  let label: String
+  var selected = false
+  var action: () -> Void
   var body: some View {
-    Button(action: choose) {
-      VStack(spacing: 8) {
-        Image(systemName: icon).font(.system(size: 21, weight: .medium)).frame(height: 24)
-        Text(title).font(.system(size: 12, weight: .semibold))
-      }
-      .frame(maxWidth: .infinity).frame(height: 78)
-      .foregroundStyle(active ? accent : Color(white: 0.85))
-      .background(
-        active ? accent.opacity(0.112) : (hovering.value ? Color.white.opacity(0.10) : panel),
-        in: RoundedRectangle(cornerRadius: 13)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 13).stroke(
-          active ? accent.opacity(0.85) : edgeColor, lineWidth: 1)
-      )
-      .contentShape(Rectangle())
-    }.buttonStyle(.plain).onHover { hovering.value = $0 }
-      .accessibilityAddTraits(active ? .isSelected : [])
+    PanelButton(name: label, help: label, selected: selected, action: action) {
+      Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+        .frame(width: 38, height: 38)
+    }
   }
 }
 
-struct SettingRow: View {
-  let icon: String
-  let title: String
-  @Binding var enabled: Bool
-  var body: some View {
-    HStack(spacing: 11) {
-      Image(systemName: icon).font(.system(size: 14)).frame(width: 20).foregroundStyle(
-        Color(white: 0.8))
-      Text(title).font(.system(size: 13, weight: .medium))
-      Spacer()
-      Toggle(title, isOn: $enabled).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(
-        accent)
-    }.frame(height: 40).padding(.horizontal, 14)
-  }
-}
-
-struct Dashboard: View {
+struct RecordControl: View {
   @ObservedObject var model: Recorder
-  @StateObject private var hover = HoverState()
+  @StateObject private var hover = PanelFlag()
+  @Environment(\.colorScheme) var scheme
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 9) {
-        Reel().frame(width: 32, height: 32)
-        Text("RustReel").font(.system(size: 22, weight: .bold, design: .rounded)).tracking(-0.6)
-        Spacer()
-        ToolButton(icon: "folder", tip: "Open recordings", action: model.openFolder)
-        ToolButton(icon: "ellipsis.circle", tip: "Options and shortcuts", action: model.options)
-      }.padding(.bottom, 22)
-      VStack(spacing: 12) {
-        HStack(spacing: 10) {
-          SourceTile(icon: "display", title: "Display", active: model.mode == 0) { model.select(0) }
-          SourceTile(icon: "macwindow", title: "Window", active: model.mode == 1) {
-            model.select(1)
-          }
-          SourceTile(icon: "viewfinder", title: "Region", active: model.mode == 2) {
-            model.select(2)
-          }
+    let stop = model.phase == 2
+    let label = stop ? "Stop" : model.buttonTitle
+    let dark = scheme == .dark
+    Button(action: model.toggle) {
+      HStack(spacing: 8) {
+        if stop {
+          RoundedRectangle(cornerRadius: 3).fill(Color.red).frame(width: 12, height: 12)
+        } else if model.phase == 0 && !model.busy {
+          Circle().fill(Color(red: 1, green: 0.295, blue: 0.2)).frame(width: 13, height: 13)
         }
-        Button(action: model.pick) {
-          HStack(spacing: 9) {
-            Image(systemName: ["display", "macwindow", "rectangle.dashed"][model.mode])
-              .foregroundStyle(muted)
-            Text(model.sourceLabel).font(.system(size: 13, weight: .medium)).lineLimit(1)
-              .truncationMode(.middle)
-            Spacer()
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium))
-              .foregroundStyle(muted)
-          }.padding(.horizontal, 14).frame(height: 40)
-            .background(panel, in: RoundedRectangle(cornerRadius: 10)).overlay(
-              RoundedRectangle(cornerRadius: 10).stroke(edgeColor)
-            )
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).help("Change capture source")
-        VStack(spacing: 0) {
-          SettingRow(icon: "speaker.wave.2", title: "System audio", enabled: $model.audio)
-          Divider().padding(.leading, 44)
-          SettingRow(icon: "mic", title: "Microphone", enabled: $model.mic)
-          Divider().padding(.leading, 44)
-          SettingRow(icon: "cursorarrow", title: "Cursor", enabled: $model.cursor)
-        }.background(panel, in: RoundedRectangle(cornerRadius: 12)).overlay(
-          RoundedRectangle(cornerRadius: 12).stroke(edgeColor))
-        HStack(spacing: 8) {
-          Text("MP4").font(.system(size: 12, weight: .bold)).foregroundStyle(muted)
-          Picker("File size limit", selection: $model.maxMB) {
-            Text("No limit").tag(0)
-            ForEach([5, 10, 25, 50], id: \.self) { value in Text("\(value) MB").tag(value) }
-          }.labelsHidden().frame(width: 98).help(
-            "Keep the original MP4 and make a smaller copy if needed.")
-          Spacer()
+        Text(label).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+          .minimumScaleFactor(0.82)
+      }
+      .padding(.horizontal, 7).frame(width: 106, height: 42)
+      .foregroundStyle(dark ? Color(white: 0.1) : Color.white)
+      .background((dark ? Color.white : Color(white: 0.115)).opacity(hover.value ? 0.82 : 1), in: Capsule())
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain).onHover { hover.value = $0 }
+    .disabled(model.busy || model.phase == 1 || model.phase == 3)
+    .help(model.hotkey ? "\(label)   ⌃⇧R" : label)
+    .keyboardShortcut(.return, modifiers: [])
+  }
+}
+
+struct RecordingOptions: View {
+  @ObservedObject var model: Recorder
+  @Environment(\.dismiss) private var dismiss
+
+  private func option(_ title: String, _ symbol: String, _ value: Binding<Bool>) -> some View {
+    HStack(spacing: 9) {
+      Button { value.wrappedValue.toggle() } label: {
+        HStack(spacing: 9) {
+          Image(systemName: symbol).frame(width: 19).foregroundStyle(.secondary)
+          Text(title)
+          Spacer(minLength: 4)
+        }.contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityHidden(true).focusable(false)
+      Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
+    }
+    .frame(height: 27)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Recording options").font(.headline)
+        Spacer()
+        if model.hotkey {
+          Text("⌃ ⇧ R").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 5))
+            .help("Control + Shift + R")
+        }
+      }
+      Divider()
+      Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
+        GridRow {
+          Text("Resolution").frame(maxWidth: .infinity, alignment: .leading)
           Picker("Resolution", selection: $model.limit) {
             Text("720p").tag(1280)
             Text("1080p").tag(1920)
             Text("1440p").tag(2560)
             Text("4K").tag(3840)
-          }.labelsHidden().frame(width: 92).help(
-            "Maximum output size. Smaller sources stay at their original resolution.")
+          }.labelsHidden().frame(width: 136).help("Maximum output size. Smaller sources keep their size.")
+        }
+        GridRow {
+          Text("Frame rate")
           Picker("Frame rate", selection: $model.fps) {
             Text("30 fps").tag(30)
             Text("60 fps").tag(60)
-          }.labelsHidden().frame(width: 86)
-        }.padding(.horizontal, 4).frame(height: 32)
-      }.disabled(model.phase != 0 || model.busy)
-      Spacer(minLength: 10)
-      if let message = model.message {
-        HStack(spacing: 8) {
-          Image(systemName: "exclamationmark.triangle").foregroundStyle(accent)
-          Text(message).font(.system(size: 11)).lineLimit(3).help(message)
-          Spacer()
-          if model.permissions {
-            Button("Settings", action: model.settings).controlSize(.small)
-          }
-          Button(action: { model.message = nil }) { Image(systemName: "xmark") }.buttonStyle(.plain)
-        }.frame(height: 54)
-      } else if let last = model.last {
-        HStack(spacing: 9) {
-          Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(
-            Color.mint)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(model.copied ? "Copied to clipboard" : "Recording saved").font(
-              .system(size: 12, weight: .semibold))
-            Text(model.metadata).font(.system(size: 11)).foregroundStyle(muted)
-          }
-          Spacer()
-          ToolButton(icon: "play.fill", tip: "Play") { NSWorkspace.shared.open(last) }
-          ToolButton(icon: "doc.on.doc", tip: "Copy file") { model.copyLast() }
-          ToolButton(icon: "magnifyingglass", tip: "Show in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([last])
-          }
-        }.frame(height: 54)
-      } else {
-        HStack(spacing: 7) {
-          Image(systemName: model.maxMB > 0 ? "square.and.arrow.down.on.square" : "internaldrive")
-          Text(model.maxMB > 0 ? "Keep original" : "Save locally").font(
-            .system(size: 12, weight: .medium))
-          Spacer()
-          Text(
-            model.autoCopy
-              ? (model.maxMB > 0 ? "Copy up to \(model.maxMB) MB" : "Copy after recording")
-              : "File only"
-          ).font(.system(size: 12))
-          Image(systemName: model.autoCopy ? "doc.on.doc" : "folder")
-        }.foregroundStyle(muted).padding(.horizontal, 4).frame(height: 54)
-      }
-      Button(action: model.toggle) {
-        HStack(spacing: 9) {
-          Image(systemName: model.phase == 2 ? "stop.fill" : "record.circle").font(
-            .system(size: 18, weight: .semibold))
-          Text(model.buttonTitle).font(.system(size: 15, weight: .bold))
-          if model.hotkey && (model.phase == 0 || model.phase == 2) {
-            Text("⌃ ⇧ R").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 6)
-              .padding(.vertical, 3)
-              .background(Color.black.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
-          }
+          }.labelsHidden().pickerStyle(.segmented).frame(width: 136)
         }
-        .foregroundStyle(Color(white: 0.06)).frame(maxWidth: .infinity).frame(height: 50)
-        .background(
-          LinearGradient(
-            colors: [Color(red: 1, green: 0.53, blue: 0.25), accent], startPoint: .leading,
-            endPoint: .trailing), in: RoundedRectangle(cornerRadius: 13)
-        )
-        .brightness(hover.value ? 0.055 : 0).contentShape(Rectangle())
-      }.buttonStyle(.plain).onHover { hover.value = $0 }.disabled(
-        model.busy || model.phase == 1 || model.phase == 3)
-    }.padding(.horizontal, 24).padding(.bottom, 24).padding(.top, 40)
-      .frame(width: 406, height: 548)
-      .background(
-        LinearGradient(
-          colors: [Color(white: 0.098), Color(white: 0.065)], startPoint: .top, endPoint: .bottom)
-      )
-      .foregroundStyle(.white).preferredColorScheme(.dark)
+        GridRow {
+          Text("File size limit")
+          Picker("File size limit", selection: $model.maxMB) {
+            Text("No limit").tag(0)
+            ForEach([5, 10, 25, 50], id: \.self) { Text("\($0) MB").tag($0) }
+          }.labelsHidden().frame(width: 136).help("Keep the original MP4 and make a smaller copy if needed.")
+        }
+      }
+      if model.maxMB > 0 {
+        Text("The original is kept alongside the smaller copy.")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      Divider()
+      VStack(spacing: 5) {
+        option("Show cursor", "cursorarrow", $model.cursor)
+        option("Floating timer", "timer", $model.showCapsule)
+        option("Copy after recording", "doc.on.doc", $model.autoCopy)
+        option("Hold shortcut to record", "keyboard", $model.hold).disabled(!model.hotkey)
+      }
+      Divider()
+      HStack {
+        Button { dismiss(); model.openFolder() } label: {
+          Label("Open recordings", systemImage: "folder")
+        }
+        Spacer()
+        Button("Quit") { NSApp.terminate(nil) }.help("Quit RustReel")
+      }
+    }
+    .padding(18).frame(width: 298)
+    .onDisappear { model.saveOptions() }
+  }
+}
+
+struct ClipResult: View {
+  @ObservedObject var model: Recorder
+  var body: some View {
+    HStack(spacing: 6) {
+      if let message = model.message {
+        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).frame(width: 32)
+        Text(message).font(.system(size: 12)).lineLimit(3).help(message)
+        Spacer(minLength: 2)
+        if model.permissions {
+          Button("Settings", action: model.settings)
+        }
+        IconAction(symbol: "xmark", label: "Dismiss message") { model.message = nil }
+      } else if let last = model.last {
+        Image(systemName: "checkmark.circle.fill").font(.system(size: 22))
+          .foregroundStyle(.green).frame(width: 32)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(model.copied ? "Copied to clipboard" : "Recording saved").font(.headline)
+          Text(model.metadata).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+        Spacer()
+        IconAction(symbol: "play.fill", label: "Play") { NSWorkspace.shared.open(last) }
+        IconAction(symbol: "doc.on.doc", label: "Copy file") { model.copyLast() }
+        IconAction(symbol: "folder", label: "Show in Finder") {
+          NSWorkspace.shared.activateFileViewerSelecting([last])
+        }
+        Divider().frame(height: 20)
+        IconAction(symbol: "xmark", label: "Dismiss recording") { model.last = nil }
+      }
+    }.padding(.horizontal, 16).frame(height: PanelSize.detail)
+      .overlay(alignment: .bottom) { Divider().padding(.horizontal, 18) }
+  }
+}
+
+struct Dashboard: View {
+  @ObservedObject var model: Recorder
+  @StateObject private var options = PanelFlag()
+
+  private var hasDetail: Bool {
+    model.phase == 0 && (model.message != nil || model.last != nil)
+  }
+  private var divider: some View {
+    Divider().frame(height: 25).padding(.horizontal, 7)
+  }
+  private var sources: some View {
+    HStack(spacing: 2) {
+      ForEach(0..<3, id: \.self) { index in
+        let label = ["Display", "Window", "Region"][index]
+        let symbol = ["display", "macwindow", "viewfinder"][index]
+        IconAction(symbol: symbol, label: label, selected: model.mode == index) {
+          if model.mode == index { model.pick() } else { model.select(index) }
+        }
+      }
+      PanelButton(name: "Change source, \(model.sourceLabel)", help: model.sourceLabel,
+                  action: model.pick) {
+        HStack(spacing: 7) {
+          Text(model.shortSource).lineLimit(1).truncationMode(.middle)
+            .font(.system(size: 13, weight: .medium))
+          Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.secondary)
+        }.padding(.horizontal, 8).frame(width: 146)
+      }
+    }
+  }
+  private func audio(_ title: String, _ symbol: String, _ state: Binding<Bool>) -> some View {
+    let on = state.wrappedValue
+    return PanelButton(name: title, help: "\(title) — \(on ? "On" : "Off")", selected: on,
+                       action: { state.wrappedValue.toggle() }) {
+      Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+        .frame(width: 38, height: 38).foregroundStyle(on ? Color.primary : Color.secondary)
+    }.accessibilityValue(on ? "On" : "Off")
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if hasDetail { ClipResult(model: model) }
+      HStack(spacing: 0) {
+        PanelButton(name: "Close", help: "Close panel (Esc)", action: { model.window?.close() }) {
+          Image(systemName: "xmark.circle.fill").font(.system(size: 18))
+            .symbolRenderingMode(.hierarchical).foregroundStyle(.secondary)
+        }.keyboardShortcut(.cancelAction)
+        divider
+        HStack(spacing: 0) {
+          sources
+          divider
+          audio("System audio", model.audio ? "speaker.wave.2.fill" : "speaker.slash", $model.audio)
+          audio("Microphone", model.mic ? "mic.fill" : "mic.slash", $model.mic)
+          divider
+          PanelButton(name: "Options", help: "Recording options", selected: options.value,
+                      action: { options.value.toggle() }) {
+            HStack(spacing: 6) {
+              Text("Options").font(.system(size: 13, weight: .medium))
+              Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+            }.frame(width: 83)
+          }
+          .popover(isPresented: $options.value, arrowEdge: .top) {
+            RecordingOptions(model: model)
+          }
+        }.disabled(model.phase != 0 || model.busy)
+        Spacer(minLength: 5)
+        RecordControl(model: model)
+      }
+      .padding(.leading, 7).padding(.trailing, 11)
+      .frame(height: PanelSize.height)
+    }
+    .frame(width: PanelSize.width)
+    .background(PanelSurface())
+    .onChange(of: hasDetail) { _, show in model.fitPanel(detail: show) }
+    .onChange(of: model.phase) { _, _ in options.value = false }
   }
 }
