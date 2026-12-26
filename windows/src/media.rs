@@ -174,11 +174,16 @@ impl Writer {
 fn transcode(source: &Path, plan: &SharePlan, fps: u32, audio: bool) -> Result<(), Error> {
     // File creation is exclusive. Never replace the original or an existing share.
     std::fs::File::create_new(&plan.pending)?;
-    let open = |file: &Path, mode| -> windows::core::Result<_> {
-        StorageFile::GetFileFromPathAsync(&HSTRING::from(file.as_os_str()))?
-            .join()?
+    let open = |file: &Path, mode| -> Result<_, Error> {
+        // WinRT accepts DOS paths only, including when Cargo uses mixed separators.
+        let normalized: PathBuf = file.components().collect();
+        let storage = StorageFile::GetFileFromPathAsync(&HSTRING::from(normalized.as_os_str()))?
+            .join()
+            .map_err(|e| format!("Windows cannot access the clip for export ({e})"))?;
+        Ok(storage
             .OpenAsync(mode)?
             .join()
+            .map_err(|e| format!("Cannot open the export stream ({e})"))?)
     };
     let input = open(source, FileAccessMode::Read)?;
     let output = open(&plan.pending, FileAccessMode::ReadWrite)?;
@@ -198,11 +203,14 @@ fn transcode(source: &Path, plan: &SharePlan, fps: u32, audio: bool) -> Result<(
     encoder.SetAlwaysReencode(true)?;
     let op = encoder
         .PrepareStreamTranscodeAsync(&input, &output, &profile)?
-        .join()?;
+        .join()
+        .map_err(|e| format!("Windows cannot prepare the export ({e})"))?;
     if !op.CanTranscode()? {
         return Err(format!("Windows transcoding failed ({:?})", op.FailureReason()?).into());
     }
-    op.TranscodeAsync()?.join()?;
+    op.TranscodeAsync()?
+        .join()
+        .map_err(|e| format!("Cannot write the share copy ({e})"))?;
     output.Close()?;
     input.Close()?;
     Ok(())
