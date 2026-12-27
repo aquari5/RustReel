@@ -10,23 +10,41 @@
 
 **RustReel is a local screen recorder for short clips.** Show a bug, a design change or a quick walkthrough. Record a window, stop, then paste the MP4 into a chat or issue that accepts files. RustReel keeps the recording on your computer. It has no accounts, upload service or analytics.
 
-**Desktop preview.** This branch includes the new Windows and Linux controls. The published alpha predates these changes. [Native test results and benchmarks](docs/BENCHMARKS.md) cover the preview.
+**Toolbar preview.** This branch includes the compact recording bar for macOS, Windows and Linux. The published alpha still has the previous interface. [Capture benchmarks](docs/BENCHMARKS.md) were collected before the toolbar update.
 
 [Download the alpha](https://github.com/aquari5/RustReel/releases) · [Build from source](docs/BUILD.md) · [Report a bug](https://github.com/aquari5/RustReel/issues/new)
 
 ## Your first clip
 
-1. Extract the package into a writable folder and launch RustReel.
-2. Select **Display**, **Window** or **Region**. Choose a source, then click **Record**. A desktop portal may first request permission to share the source.
-3. Stop with the recording controls or **Ctrl + Shift + R**. On Wayland, set a global shortcut under **•••** where supported, or restore the window and press **Stop**.
-4. Paste with **⌘V** on macOS or **Ctrl + V** on Windows and Linux. If the destination does not accept file pastes, use **Open recordings** and drag the MP4 into it.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
+    <img src="docs/macOS.png" width="644" alt="Recording toolbar with display, window and region choices, source name, audio, microphone, Options and Record">
+  </picture>
+</p>
+
+1. Launch RustReel from a writable folder. The first three capture icons select **Display**, **Window** and **Region**. Click the source name to change the selection.
+2. Use the speaker and microphone buttons to include sound. Both start muted. Open **Options** for resolution, frame rate, file size, cursor and shortcut behavior.
+3. Click **Record**. Stop with the floating controls or **Ctrl + Shift + R**. On Wayland, set a global shortcut under **Options** where supported, or restore the toolbar and click **Stop**.
+4. Paste the copied file with **⌘V** on macOS or **Ctrl + V** on Windows and Linux. The row above the toolbar lets you play, copy or reveal the clip. Dismissing that row leaves the file on disk.
 
 <p align="center">
-  <img src="docs/macOS.png" width="43%" alt="macOS controls for source, audio, cursor, size and frame rate">
-  &nbsp;&nbsp;
-  <img src="docs/done.png" width="43%" alt="A completed clip with playback, clipboard and Finder controls">
+  <img src="docs/done.png" width="644" alt="Saved clip on macOS with playback, clipboard, Finder and dismiss controls">
 </p>
-<p align="center"><em>macOS interface with example clip details</em></p>
+<p align="center"><em>macOS preview with example clip details</em></p>
+
+<details>
+<summary>Windows and Linux toolbars</summary>
+
+**Windows**
+
+<img src="docs/windows.png" width="644" alt="Windows recording toolbar in light mode">
+
+**Linux**
+
+<img src="docs/linux.png" width="644" alt="Linux recording toolbar in light mode">
+
+</details>
 
 ## Platform support
 
@@ -42,9 +60,9 @@
 
 ## Windows and Linux
 
-- Choose **720p**, **1080p**, **1440p** or **4K**. The longest edge is capped at 1280, 1920, 2560 or 3840 pixels. Small sources keep their size, rounded down to even dimensions. Choose a 30 or 60 fps ceiling. A repeated frame adds no new visual detail.
+- In **Options**, choose **720p**, **1080p**, **1440p** or **4K**. The longest edge is capped at 1280, 1920, 2560 or 3840 pixels. Small sources keep their size, rounded down to even dimensions. Choose a 30 or 60 fps ceiling. A repeated frame adds no new visual detail.
 - System audio and microphone are separate, opt-in switches. They start off every launch. Enabling both mixes them into one stereo track. The cursor switch is independent.
-- Use **•••** for hold-to-record, floating controls and automatic copying. Choose the source before holding the shortcut. A regular click on **Record** always uses toggle mode.
+- Use **Options** for hold-to-record, floating controls and automatic copying. Choose the source before holding the shortcut. A regular click on **Record** always uses toggle mode.
 - **No limit** saves the original directly. If a clip exceeds a target, RustReel keeps it and tries to produce a full-length `.share.mp4`. Failed exports leave the clipboard untouched. **Play**, **Copy file** and **Show file** work on the last completed result.
 - Windows uses Graphics Capture, Media Foundation and the Windows transcoder. Resize or close a captured window to end that recording. Closing the idle panel keeps RustReel available in the notification area when possible. Use **Quit RustReel** to exit.
 - On Linux, use the direct X11 source list or the desktop portal. A Wayland region is drawn on a snapshot of a display you have authorized. A desktop without a global shortcut or tray may require restoring the window to stop. See [runtime setup and limitations](docs/BUILD.md).
@@ -54,8 +72,8 @@
 <p align="left"><img src="docs/capsule.png" width="205" alt="Floating recording controls showing duration, size and stop"></p>
 
 - Grant **Screen & System Audio Recording** access when prompted. Reopen RustReel if macOS asks. Microphone permission is only requested when you enable that input.
-- Pick **Display**, **Window** or **Region**. Use the source row to change your selection. Press Esc to cancel a region selection.
-- Open **•••** for hold-to-record mode, the floating controls and automatic copying. Closing the window keeps the recorder in the menu bar. **⌘Q** quits.
+- Pick **Display**, **Window** or **Region**. Click the source name to change your selection. Press Esc to cancel a region selection.
+- Open **Options** for hold-to-record mode, the floating controls and automatic copying. Esc or the close button hides the toolbar. Click RustReel in the menu bar to bring it back. **⌘Q** quits.
 - Choose **No limit** to skip extra encoding. With a target selected, RustReel keeps the original and creates a smaller `.share.mp4` only if needed. If the copy cannot fit, RustReel preserves the original and leaves the clipboard unchanged.
 - The 30 and 60 fps settings are ceilings. Actual frame delivery depends on the source. Resolution presets cap the longer edge without upscaling.
 

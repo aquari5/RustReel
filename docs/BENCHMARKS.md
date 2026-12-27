@@ -1,5 +1,7 @@
 # Desktop recording benchmarks
 
+These measurements predate the compact toolbar. The [toolbar checks](https://github.com/aquari5/RustReel/actions/runs/52025508419) cover the newer interface.
+
 The [x64 workflow](https://github.com/aquari5/RustReel/actions/runs/52019387641) tested commit [00f6d06](https://github.com/aquari5/RustReel/commit/00f6d065e02c7e94cbe28557738c60af1418f813) on 26 December 2026. A separate ARM64 VM ran both X11 and Wayland with the same application code. The [42 capture measurements](benchmarks.csv) include the 30 repeated benchmark trials and the shorter functional checks. [Testing instructions](TESTING.md) explain how to reproduce the runs.
 
 **What the measurements show.** The Ubuntu X11 runner wrote 1080p60 with system and microphone audio in three trials. At 60 fps, the Windows virtual desktop delivered only 91–96 capture callbacks in about four seconds. The MP4s averaged 22.4–23.9 fps. A separate Windows test fed 300 generated 1080p60 frames to the encoder and decoded the resulting five-second MP4. Actual capture at 60 fps on a Windows PC remains unverified.

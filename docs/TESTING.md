@@ -16,7 +16,7 @@ On a Mac with a graphical session, the additional media checks require FFmpeg wi
 bash scripts/export-test.sh
 ```
 
-The test shows a small animated window twice. Its capture filter checks both process ID and window ID. It uses no microphone or system audio, leaves the clipboard alone and writes test data to `.local/`. The script exercises both shortcut modes through the controller, decodes the clips, checks timestamps and tests export on generated video with AAC audio.
+The toolbar test sends events to the app's own controls. It checks audio toggles, source changes, the position of the clip and error rows, Options, closing, reopening and Escape. The media test then shows a small animated window twice. Its capture filter checks both process ID and window ID. It uses no microphone or system audio, leaves the clipboard alone and writes test data to `.local/`. The script exercises both shortcut modes through the controller, decodes the clips, checks timestamps and tests export on generated video with AAC audio.
 
 ## macOS alpha reference
 
@@ -31,11 +31,13 @@ The 440 kB target is test-only. Compression is lossy. These examples verify file
 
 ## Windows and Linux preview
 
+The [toolbar verification run](https://github.com/aquari5/RustReel/actions/runs/52025508419) passed on Windows x64 and Ubuntu x64 with X11. The new toolbar has not been exercised on a Wayland compositor.
+
 [Desktop checks](../.github/workflows/desktop.yml) runs the Windows and Linux preview tests on disposable x64 hosts. [Benchmark results](BENCHMARKS.md) include frame counts, timings, file sizes, CPU and memory. No real desktop or microphone samples are committed or uploaded.
 
 ### Windows
 
-The native tests create an opaque animated test window, capture the window and an interior region, then close the MP4s and parse their movie headers. A second test feeds generated BGRA frames and PCM into the same Media Foundation sink and exercises the 5 MB target. An independent FFmpeg decoder checks motion, upper and lower color markers, audio duration and both test tones. A PowerShell test launches the shipping executable and exercises its controls, drag selection, preferences and file clipboard.
+The native tests create an opaque animated test window, capture the window and an interior region, then close the MP4s and parse their movie headers. A second test feeds generated BGRA frames and PCM into the same Media Foundation sink and exercises the 5 MB target. An independent FFmpeg decoder checks motion, upper and lower color markers, audio duration and both test tones. An offscreen layout test draws the Win32 controls in light and dark mode. A PowerShell test launches the shipping executable, checks both toolbar heights, toggles audio, changes a menu preference, selects a region by dragging, records, verifies the file clipboard and dismisses the clip row.
 
 ```powershell
 cargo test --locked --manifest-path windows/Cargo.toml
@@ -49,7 +51,7 @@ cargo test --release --locked --manifest-path windows/Cargo.toml native_media --
 
 ### Linux
 
-In a disposable Ubuntu session, install the packages from [Build](BUILD.md#linux) and the extra packages from the Linux job. The harness creates a private Xvfb screen, Openbox session, PulseAudio devices, D-Bus session and X clipboard. It records a moving window, validates all four audio combinations and uses a high-detail pattern to exercise actual re-encoding. An application started in the test harness uses the same embedded adapter and Rust IPC as the shipping client.
+In a disposable Ubuntu session, install the packages from [Build](BUILD.md#linux) and the extra packages from the Linux job. The harness creates a private Xvfb screen, Openbox session, PulseAudio devices, D-Bus session and X clipboard. It renders the toolbar and options, exercises the source menu and checks the clip row expands and collapses. It records a moving window, validates all four audio combinations and uses a high-detail pattern to exercise actual re-encoding. An application started in the test harness uses the same embedded adapter and Rust IPC as the shipping client.
 
 ```sh
 RUSTREEL_BENCH=1 bash scripts/test-linux-desktop.sh
