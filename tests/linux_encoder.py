@@ -81,6 +81,11 @@ def check_quality(reference, clip):
 
 def benchmark(folder):
     source, ref, clip = (folder / f for f in ("input.bgra", "reference.i420", "sample.mp4"))
+    for w, h, fps, live, expected in (
+            (1280, 720, 60, True, "veryfast"), (1920, 1080, 30, True, "veryfast"),
+            (1920, 1080, 60, True, "superfast"), (1080, 1920, 60, True, "superfast"),
+            (3840, 2160, 30, True, "superfast"), (1920, 1080, 60, False, "veryfast")):
+        assert f"speed-preset={expected} " in encoder(w, h, BITRATE, fps, live=live)
     render_source(source)
     run_pipeline(source, ref, "videoconvert ! video/x-raw,format=I420 ! ")
     assert ref.stat().st_size == WIDTH * HEIGHT * FRAMES * 3 // 2

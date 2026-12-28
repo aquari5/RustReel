@@ -38,10 +38,13 @@ def audio_devices(system, microphone):
     return devices
 
 
-def encoder(w, h, bitrate, fps):
+def encoder(w, h, bitrate, fps, *, live=False):
+    # At 1080p60 and above leave more CPU time for the captured application.
+    # Keep the more compact preset for offline size-limited exports.
+    preset = "superfast" if live and w * h * fps >= 1920 * 1080 * 60 else "veryfast"
     return ("videoconvert ! videoscale add-borders=false ! "
             f"video/x-raw,format=I420,width={w},height={h},pixel-aspect-ratio=1/1 ! "
-            f"x264enc tune=zerolatency speed-preset=veryfast bitrate={max(1, bitrate//1000)} "
+            f"x264enc name=video_encoder tune=zerolatency speed-preset={preset} bitrate={max(1, bitrate//1000)} "
             f"key-int-max={fps*2} ! h264parse ! queue ! mux.video_0 ")
 
 
@@ -116,7 +119,7 @@ class CaptureGraph:
             f"video/x-raw,width={width},height={height} ! "
             f"videocrop left={x} top={y} right={width-x-w} bottom={height-y-h} ! "
             f"videorate name=rate skip-to-first=true ! video/x-raw,framerate={fps}/1 ! " +
-            encoder(*size, bitrate, fps) +
+            encoder(*size, bitrate, fps, live=True) +
             "mp4mux name=mux ! filesink name=file sync=false ")
         if devices:
             graph += ("audiomixer name=mixer start-time-selection=first ! audioconvert ! "

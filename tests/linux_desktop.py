@@ -145,6 +145,9 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
                        (os.getpid(), os.getppid())) * os.sysconf("SC_PAGE_SIZE")/2**20)
         wait(.05)
     cpu = time.process_time()-first
+    preset = ui.graph.writer.get_by_name("video_encoder").get_property("speed-preset").value_nick
+    if case in ("display-1920-60", "baseline-1920-60"):
+        assert preset == ("superfast" if case.startswith("display") else "veryfast"), preset
     rate = ui.graph.writer.get_by_name("rate")
     drops = rate.get_property("drop")
     duplicate = rate.get_property("duplicate")
@@ -170,7 +173,7 @@ def record(case, mode, fps, sound, seconds=3, width=1920, copy=False, hold=False
         assert abs(float(final["format"]["duration"])-stats["duration_s"]) < .2
         decode(ui.last, "-f", "null")
         stats["share_bytes"] = ui.last.stat().st_size
-    stats.update(case=case, target_fps=fps, start_ms=round(1000*(ready-start), 1),
+    stats.update(case=case, preset=preset, target_fps=fps, start_ms=round(1000*(ready-start), 1),
                  save_ms=round(1000*(saved-stop), 1), cpu_one_core_pct=round(100*cpu/(stop-ready), 1),
                  peak_rss_mib=round(max(rss), 1), dropped=drops, duplicated=duplicate,
                  system=bool(sound[0]), microphone=bool(sound[1]), bench=bench)
@@ -246,9 +249,21 @@ if ui.direct():
     record("both", 0, 30, (True, True), width=1280, copy=True, expected=(1280, 720))
     if os.environ.get("RUSTREEL_BENCH"):
         for iteration in range(3):
-            for width, fps in [(1280, 30), (1920, 30), (1920, 60)]:
+            for width, fps in [(1280, 30), (1920, 30)]:
                 record(f"display-{width}-{fps}", 0, fps, (True, True), width=width,
                        seconds=5, bench=True, hotkey=False, expected=(width, width*9//16))
+            # Compare on the same virtual desktop, with audio and alternating
+            # order. Only this test process can override the live preset.
+            standard_encoder = encoder
+            for baseline in (iteration % 2 == 0, iteration % 2 != 0):
+                try:
+                    if baseline:
+                        encoder = lambda w, h, b, f, **kw: standard_encoder(w, h, b, f)
+                    record("baseline-1920-60" if baseline else "display-1920-60",
+                           0, 60, (True, True), width=1920, seconds=5, bench=True,
+                           hotkey=False, expected=(1920, 1080))
+                finally:
+                    encoder = standard_encoder
     if os.environ.get("RUSTREEL_SHARE_CHECK"):
         # Fill the screen with a hard-to-compress pattern. Only use the test display.
         noise = subprocess.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true",

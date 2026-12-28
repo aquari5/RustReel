@@ -4,6 +4,23 @@ import Foundation
 // The original MP4 is always retained. Only full-length, verified exports may
 // become the file offered on the clipboard.
 enum ShareCopy {
+  // Preserve the original AAC packets when every track fits the reserved
+  // audio budget. Unsupported layouts and missing metadata use the encoder.
+  private static func audioHints(_ tracks: [AVAssetTrack]) async -> [CMFormatDescription]? {
+    guard !tracks.isEmpty else { return nil }
+    var hints: [CMFormatDescription] = []
+    for track in tracks {
+      guard let formats = try? await track.load(.formatDescriptions), formats.count == 1,
+        let format = formats.first, CMFormatDescriptionGetMediaSubType(format) == kAudioFormatMPEG4AAC,
+        let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+        [1, 2].contains(asbd.mChannelsPerFrame), [44100, 48000].contains(asbd.mSampleRate),
+        let rate = try? await track.load(.estimatedDataRate), rate > 0, rate <= 128_000
+      else { return nil }
+      hints.append(format)
+    }
+    return hints
+  }
+
   static func sized(_ source: URL, bytes: UInt64) async throws -> URL {
     let asset = AVURLAsset(url: source)
     let duration = try await asset.load(.duration).seconds
@@ -13,6 +30,7 @@ enum ShareCopy {
     let sound = try await asset.loadTracks(withMediaType: .audio)
     let audioRate = UInt32(sound.count) * 128_000
     let dimensions = try await video.load(.naturalSize)
+    var hints = await audioHints(sound)
     for pass: UInt32 in 0...1 {
       let rate = rr_bitrate(bytes, UInt64((duration * 1000).rounded(.up)), audioRate, pass)
       if rate == 0 { break }
@@ -23,10 +41,23 @@ enum ShareCopy {
       let pending = folder.appendingPathComponent("Share-" + UUID().uuidString + ".partial.mp4")
       let final = source.deletingPathExtension().appendingPathExtension("share.mp4")
       defer { try? FileManager.default.removeItem(at: pending) }
-      let pipe = try Transcoder(
-        asset: asset, video: video, audio: sound, output: pending, width: Int(size >> 32),
-        height: Int(size & 0xffff_ffff), bitrate: Int(rate))
-      try await pipe.run()
+      func encode(_ formats: [CMFormatDescription]?) async throws {
+        let pipe = try Transcoder(
+          asset: asset, video: video, audio: sound, hints: formats, output: pending,
+          width: Int(size >> 32), height: Int(size & 0xffff_ffff), bitrate: Int(rate))
+        try await pipe.run()
+      }
+      do {
+        try await encode(hints)
+      } catch {
+        // A codec may reject a particular stream even with a valid hint.
+        guard hints != nil else { throw error }
+        hints = nil
+        if FileManager.default.fileExists(atPath: pending.path) {
+          try FileManager.default.removeItem(at: pending)
+        }
+        try await encode(nil)
+      }
       let actual = try pending.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
       guard actual > 0 && actual <= bytes && rr_check(pending.path) else { continue }
       let saved = AVURLAsset(url: pending)
@@ -50,7 +81,8 @@ private final class Transcoder: @unchecked Sendable {
   private var complete: Set<Int> = []
   private var resolve: CheckedContinuation<Void, Error>?
   init(
-    asset: AVAsset, video: AVAssetTrack, audio: [AVAssetTrack], output: URL, width: Int,
+    asset: AVAsset, video: AVAssetTrack, audio: [AVAssetTrack], hints: [CMFormatDescription]?,
+    output: URL, width: Int,
     height: Int, bitrate: Int
   ) throws {
     reader = try AVAssetReader(asset: asset)
@@ -72,7 +104,14 @@ private final class Transcoder: @unchecked Sendable {
         ],
       ])
     pairs.append((image, target))
-    for track in audio {
+    for (index, track) in audio.enumerated() {
+      if let hints {
+        let source = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        let copy = AVAssetWriterInput(
+          mediaType: .audio, outputSettings: nil, sourceFormatHint: hints[index])
+        pairs.append((source, copy))
+        continue
+      }
       let sound = AVAssetReaderTrackOutput(
         track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
       let audioTarget = AVAssetWriterInput(

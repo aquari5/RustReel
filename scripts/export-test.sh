@@ -12,3 +12,4 @@ for sample in ruch large;do
     ffmpeg -v error -xerror -i "$path.share.mp4" -fps_mode passthrough -enc_time_base demux -f null -
 done
 python3 scripts/check.py
+python3 -B tests/mac_audio.py
