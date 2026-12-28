@@ -10,6 +10,7 @@ pub(crate) struct Scale {
 enum Filter {
     Copy,
     Half,
+    Third,
     TwoThirds,
     Bilinear {
         columns: Vec<(usize, usize, u32)>,
@@ -34,6 +35,8 @@ impl Scale {
             Filter::Copy
         } else if Some(w) == width.checked_mul(2) && Some(h) == height.checked_mul(2) {
             Filter::Half
+        } else if Some(w) == width.checked_mul(3) && Some(h) == height.checked_mul(3) {
+            Filter::Third
         } else if 2 * u64::from(w) == 3 * u64::from(width)
             && 2 * u64::from(h) == 3 * u64::from(height)
         {
@@ -94,6 +97,19 @@ impl Scale {
                         let br = average(u, v);
                         let g = average(u >> 8, v >> 8) & 0xff;
                         pixel.copy_from_slice(&(br | (g << 8) | 0xff00_0000).to_le_bytes());
+                    }
+                }
+            }
+            Filter::Third => {
+                // In a 3:1 resize every bilinear tap lands exactly on the
+                // middle pixel of a 3x3 block. No interpolation is necessary.
+                for (row, block) in out
+                    .chunks_exact_mut(stride)
+                    .zip(src.chunks_exact(3 * pitch))
+                {
+                    let middle = &block[pitch..2 * pitch];
+                    for (dst, triple) in row.chunks_exact_mut(4).zip(middle.chunks_exact(12)) {
+                        dst.copy_from_slice(&[triple[4], triple[5], triple[6], 255]);
                     }
                 }
             }
@@ -184,6 +200,9 @@ mod tests {
         for (src, dst) in [
             ((2, 2), (1, 1)),
             ((34, 22), (17, 11)),
+            ((3, 3), (1, 1)),
+            ((51, 99), (17, 33)),
+            ((384, 216), (128, 72)),
             ((3, 3), (2, 2)),
             ((99, 57), (66, 38)),
             ((216, 384), (108, 192)),
@@ -226,6 +245,7 @@ mod tests {
             ((1920, 1080), (1280, 720)),
             ((2560, 1440), (1280, 720)),
             ((3840, 2160), (2560, 1440)),
+            ((3840, 2160), (1280, 720)),
         ] {
             let (raw, pitch) = sample(src.0, src.1, 0);
             let filters = [reference(src, dst), Scale::new(src, dst)];
