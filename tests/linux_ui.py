@@ -59,6 +59,31 @@ class TestAdapter(unittest.TestCase):
         invoke = lambda: cb(None, None, path, None, None, response)
         return ok, response, invoke
 
+    def test_clock_only_touches_disk_and_gtk_once_per_second(self):
+        app = self.app("active")
+        app.since, app.last_second = 100.0, None
+        app.file, app.tray, app.bar, app.clock = Mock(), Mock(), Mock(), Mock()
+        app.file.stat.return_value.st_size = 1_234_000
+        with patch.object(adapter["time"], "monotonic", side_effect=[100.0, 100.24, 100.74, 101.02]):
+            for _ in range(4):
+                self.assertTrue(app.tick())
+        for method in (app.file.stat, app.window.set_title, app.status.set_text,
+                       app.tray.set_tooltip_text, app.clock.set_markup):
+            self.assertEqual(method.call_count, 2)
+        self.assertIn("00:01", app.status.set_text.call_args.args[0])
+        app.state = "saving"
+        self.assertFalse(app.tick())
+
+    def test_window_loss_is_checked_between_clock_updates(self):
+        app = self.app("active")
+        app.mode, app.x11, app.portal_choice = 1, True, Mock()
+        app.portal_choice.get_active.return_value = False
+        app.client, app.toggle = Mock(), Mock()
+        app.client.is_destroyed.return_value = True
+        app.last_second = 0
+        self.assertFalse(app.tick())
+        app.toggle.assert_called_once()
+
     def test_denial_never_starts_another_source(self):
         ok, response, invoke = self.request()
         response.unpack.return_value = (2, {})

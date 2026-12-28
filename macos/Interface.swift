@@ -202,6 +202,15 @@ struct RecordingOptions: View {
           }.labelsHidden().frame(width: 136).help("Keep the original MP4 and make a smaller copy if needed.")
         }
       }
+      if let output = model.plannedOutput {
+        HStack {
+          Text("Output size")
+          Spacer()
+          Text(output).monospacedDigit()
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .help("Estimated from the selected source. Smaller sources are never enlarged.")
+      }
       if model.maxMB > 0 {
         Text("The original is kept alongside the smaller copy.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -239,7 +248,7 @@ struct ClipResult: View {
           Button("Settings", action: model.settings)
         }
         IconAction(symbol: "xmark", label: "Dismiss message") { model.message = nil }
-      } else if let last = model.last {
+      } else if model.last != nil {
         Image(systemName: "checkmark.circle.fill").font(.system(size: 22))
           .foregroundStyle(.green).frame(width: 32)
         VStack(alignment: .leading, spacing: 2) {
@@ -247,11 +256,9 @@ struct ClipResult: View {
           Text(model.metadata).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
         Spacer()
-        IconAction(symbol: "play.fill", label: "Play") { NSWorkspace.shared.open(last) }
+        IconAction(symbol: "play.fill", label: "Play", action: model.playLast)
         IconAction(symbol: "doc.on.doc", label: "Copy file") { model.copyLast() }
-        IconAction(symbol: "folder", label: "Show in Finder") {
-          NSWorkspace.shared.activateFileViewerSelecting([last])
-        }
+        IconAction(symbol: "folder", label: "Show in Finder", action: model.revealLast)
         Divider().frame(height: 20)
         IconAction(symbol: "xmark", label: "Dismiss recording") { model.last = nil }
       }

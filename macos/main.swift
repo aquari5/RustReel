@@ -180,8 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       try png.write(to: dir.appendingPathComponent(name + ".png"))
     }
     recorder.exampleDisplay = "Main display   ·   1920 × 1080"
-    recorder.clock = "00:14"
-    recorder.written = "2.4 MB"
+    recorder.meter.update(clock: "00:14", written: "2.4 MB")
     try draw(RecordingCapsule(model: recorder), 205, 46, "capsule")
     try draw(ProjectBanner(), 640, 210, "banner")
     try draw(Reel(), 256, 256, "logo")

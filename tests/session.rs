@@ -150,6 +150,22 @@ fn mac_preferences_round_trip_without_audio() {
     assert_eq!(Preferences::load(&f.0), Preferences::default());
 }
 #[test]
+fn saving_identical_preferences_does_not_replace_the_file() {
+    let f = Fixture::new();
+    let mut prefs = Preferences::default();
+    prefs.save(&f.0).unwrap();
+    // A second write would have to reserve this temporary name again.
+    let temp = f.0.join(format!(".RustReel-{}.tmp", std::process::id()));
+    fs::write(&temp, b"busy").unwrap();
+    prefs.save(&f.0).unwrap();
+    prefs.hold = true;
+    assert!(prefs.save(&f.0).is_err());
+    assert_eq!(fs::read(&temp).unwrap(), b"busy");
+    fs::remove_file(temp).unwrap();
+    prefs.save(&f.0).unwrap();
+    assert_eq!(Preferences::load(&f.0), prefs);
+}
+#[test]
 fn invalid_options_have_safe_defaults() {
     let f = Fixture::new();
     for raw in [

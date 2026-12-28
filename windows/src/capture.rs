@@ -2,6 +2,7 @@
 use crate::{
     audio::{Inputs, Mixer},
     media::{self, Runtime, Writer},
+    scale::Scale,
     Error,
 };
 use rustreel::{dimensions, Preferences, Session};
@@ -91,60 +92,6 @@ struct Setup {
     prefs: Preferences,
     crop: Option<Region>,
     slots: Arc<Mutex<Slots>>,
-}
-
-struct Scale {
-    width: usize,
-    height: usize,
-    columns: Vec<(usize, usize, u32)>,
-    rows: Vec<(usize, usize, u32)>,
-}
-impl Scale {
-    fn new((w, h): (u32, u32), (width, height): (u32, u32)) -> Self {
-        fn taps(from: u32, to: u32) -> Vec<(usize, usize, u32)> {
-            (0..to)
-                .map(|p| {
-                    let at = ((p as u64 * 2 + 1) * from as u64 * 128 / to as u64)
-                        .saturating_sub(128) as u32;
-                    let index = (at / 256).min(from - 1);
-                    (index as usize, (index + 1).min(from - 1) as usize, at % 256)
-                })
-                .collect()
-        }
-        Self {
-            width: width as usize,
-            height: height as usize,
-            columns: taps(w, width),
-            rows: taps(h, height),
-        }
-    }
-
-    fn copy(&self, src: &[u8], pitch: usize, out: &mut Vec<u8>) {
-        let stride = self.width * 4;
-        out.resize(stride * self.height, 0);
-        if self.columns[0].2 == 0
-            && self.rows[0].2 == 0
-            && self.columns.last().unwrap().0 + 1 == self.width
-            && self.rows.last().unwrap().0 + 1 == self.height
-        {
-            for (dst, row) in out.chunks_exact_mut(stride).zip(src.chunks_exact(pitch)) {
-                dst.copy_from_slice(&row[..stride]);
-            }
-            return;
-        }
-        for (&(y0, y1, fy), row) in self.rows.iter().zip(out.chunks_exact_mut(stride)) {
-            let top = &src[y0 * pitch..(y0 + 1) * pitch];
-            let bottom = &src[y1 * pitch..(y1 + 1) * pitch];
-            for (&(x0, x1, fx), pixel) in self.columns.iter().zip(row.chunks_exact_mut(4)) {
-                for (n, channel) in pixel.iter_mut().take(3).enumerate() {
-                    let blend =
-                        |s: &[u8]| s[x0 * 4 + n] as u32 * (256 - fx) + s[x1 * 4 + n] as u32 * fx;
-                    *channel = ((blend(top) * (256 - fy) + blend(bottom) * fy + 32768) >> 16) as u8;
-                }
-                pixel[3] = 255;
-            }
-        }
-    }
 }
 
 struct Capture {

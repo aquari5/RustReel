@@ -9,6 +9,7 @@ mod native_tests;
 mod paint;
 mod panel;
 mod picker;
+mod scale;
 use audio::Inputs;
 use capture::{Job, Notice, Region, Source};
 use rustreel::Preferences;
@@ -327,7 +328,7 @@ unsafe fn run() {
     let (mut busy, mut closing, mut holding) = (false, false, false);
     let mut last: Option<PathBuf> = None;
     let mut last_detail = String::new();
-    let mut recording: Option<(Instant, PathBuf)> = None;
+    let mut recording: Option<(Instant, PathBuf, Option<u64>)> = None;
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         let mut action = match msg.message {
@@ -491,7 +492,7 @@ unsafe fn run() {
             while let Ok(event) = rx.try_recv() {
                 match event {
                     Notice::Ready(file) => {
-                        recording = Some((Instant::now(), file));
+                        recording = Some((Instant::now(), file, None));
                         text(hwnd, RECORD, "Stop");
                         if prefs.capsule && can_float && !stop.load(Ordering::Acquire) {
                             ShowWindow(bar, SW_SHOWNOACTIVATE);
@@ -582,14 +583,19 @@ unsafe fn run() {
             if closing && !busy {
                 break;
             }
-            if let Some((start, path)) = &recording {
+            // Keep the fast key-release and stop checks, but query the file and
+            // redraw the tray, title and timer only when the clock changes.
+            if let Some((start, path, shown)) = &mut recording {
                 let s = start.elapsed().as_secs();
-                let size = path.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
-                let label = format!("●   {:02}:{:02}    {:.1} MB", s / 60, s % 60, size);
-                text(bar, STATUS, label.trim_start_matches('●').trim());
-                set(hwnd, &label);
-                if tray {
-                    tray_icon(hwnd, icon, NIM_MODIFY, &format!("RustReel  {label}"));
+                if *shown != Some(s) && !stop.load(Ordering::Acquire) {
+                    *shown = Some(s);
+                    let size = path.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
+                    let label = format!("●   {:02}:{:02}    {:.1} MB", s / 60, s % 60, size);
+                    text(bar, STATUS, label.trim_start_matches('●').trim());
+                    set(hwnd, &label);
+                    if tray {
+                        tray_icon(hwnd, icon, NIM_MODIFY, &format!("RustReel  {label}"));
+                    }
                 }
             }
         }

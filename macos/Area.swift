@@ -3,6 +3,8 @@ import AppKit
 final class AreaPicker: NSView {
   private var anchor: NSPoint?
   private var selection = NSRect.zero
+  var scale: CGFloat = 1
+  var limit = 1920
   var finish: ((NSRect?) -> Void)?
   override var acceptsFirstResponder: Bool { true }
   override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
@@ -15,10 +17,16 @@ final class AreaPicker: NSView {
       NSColor.systemOrange.setStroke()
       NSBezierPath(rect: selection).stroke()
     }
-    let title =
-      anchor == nil
-      ? "Drag to select a region  ·  Esc to cancel"
-      : "\(Int(selection.width)) × \(Int(selection.height))"
+    let title: String
+    if anchor == nil {
+      title = "Drag to select a region  ·  Esc to cancel"
+    } else if selection.width < 16 || selection.height < 16 {
+      title = "Drag a larger region"
+    } else {
+      let pixels = CGSize(width: selection.width * scale, height: selection.height * scale)
+      let size = Recorder.outputSize(pixels, limit: limit)
+      title = "\(Int(size.width)) × \(Int(size.height)) px  ·  Esc to cancel"
+    }
     let label = NSAttributedString(
       string: title,
       attributes: [

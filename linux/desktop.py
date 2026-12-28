@@ -730,8 +730,12 @@ class Desktop:
         self.since = time.monotonic()
         self.button.set_label("Stop")
         self.show_bar()
+        self.last_second = None
         self.tick()
-        self.timer = GLib.timeout_add(250, self.tick)
+        # Only direct X11 window capture needs a fast liveness check.
+        if self.state == "active":
+            interval = 250 if self.direct() and self.mode == 1 else 1000
+            self.timer = GLib.timeout_add(interval, self.tick)
 
     def show_bar(self):
         if not self.capsule.get_active():
@@ -781,7 +785,15 @@ class Desktop:
         self.bar.show_all()
 
     def tick(self):
+        if self.state != "active":
+            return False
+        if self.direct() and self.mode == 1 and self.client.is_destroyed():
+            self.toggle()
+            return False
         seconds = int(time.monotonic() - self.since)
+        if seconds == self.last_second:
+            return True
+        self.last_second = seconds
         try:
             size = self.file.stat().st_size/1_000_000
         except OSError:
@@ -793,9 +805,6 @@ class Desktop:
             self.tray.set_tooltip_text("RustReel  ·  " + text)
         if self.bar:
             self.clock.set_markup('<span foreground="#ff4939">●</span>' + text[1:])
-        if self.direct() and self.mode == 1 and self.client.is_destroyed():
-            self.toggle()
-            return False
         return True
 
     def end_timer(self):

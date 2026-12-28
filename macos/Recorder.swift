@@ -23,9 +23,18 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
   var capsule: NSPanel?
   var canShowCapsule = false
   @Published var showCapsule = true
-  @Published var written = ""
+  let meter = CapsuleMeter()
+  private var lastSavedOptions: [String: Int]?
+  private lazy var stamp: DateFormatter = {
+    let date = DateFormatter()
+    date.locale = Locale(identifier: "en_US_POSIX")
+    date.timeZone = .autoupdatingCurrent
+    date.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+    return date
+  }()
   var area: CGRect?
   var windowName = ""
+  var windowPixels: CGSize?
 
   var frozenSeconds: UInt64 = 0
   var currentFile: URL?
@@ -49,7 +58,6 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
   @Published var last: URL?
   @Published var copied = false
   @Published var metadata = ""
-  @Published var clock = "00:00"
 
   init(root: URL) {
     dir = root
@@ -58,11 +66,14 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
   }
   deinit { rr_free(core) }
   func loadOptions() {
+    let file = dir.deletingLastPathComponent().appendingPathComponent("RustReel.json")
     guard
-      let data = try? Data(
-        contentsOf: dir.deletingLastPathComponent().appendingPathComponent("RustReel.json")),
+      let attrs = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+      attrs.isRegularFile == true, attrs.isSymbolicLink == false, (attrs.fileSize ?? Int.max) <= 4096,
+      let data = try? Data(contentsOf: file),
       let prefs = try? JSONDecoder().decode([String: Int].self, from: data)
     else { return }
+    lastSavedOptions = prefs
     if let n = prefs["fps"], [30, 60].contains(n) { fps = n }
     if let n = prefs["width"], [1280, 1920, 2560, 3840].contains(n) { limit = n }
     if let n = prefs["maxMB"], [0, 5, 10, 25, 50].contains(n) { maxMB = n }
@@ -77,14 +88,38 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
         "fps": fps, "width": limit, "maxMB": maxMB, "cursor": cursor ? 1 : 0,
         "autoCopy": autoCopy ? 1 : 0, "hold": hold ? 1 : 0, "capsule": showCapsule ? 1 : 0,
       ]
-      if let data = try? JSONEncoder().encode(prefs) {
-        try? data.write(
+      guard prefs != lastSavedOptions else { return }
+      do {
+        let data = try JSONEncoder().encode(prefs)
+        try data.write(
           to: dir.deletingLastPathComponent().appendingPathComponent("RustReel.json"),
           options: .atomic)
+        lastSavedOptions = prefs
+      } catch {
+        // Recording must still work when only the preferences file is read-only.
+        lastSavedOptions = nil
       }
     #endif
   }
   var screen: NSScreen? { NSScreen.screens.first { $0.displayID == screenID } }
+  // Match the exact even output dimensions used when the stream starts.
+  static func outputSize(_ pixels: CGSize, limit: Int) -> CGSize {
+    let packed = rr_size(UInt32(pixels.width), UInt32(pixels.height), UInt32(limit))
+    return CGSize(width: Int(packed >> 32), height: Int(packed & 0xffff_ffff))
+  }
+  var plannedOutput: String? {
+    let pixels: CGSize
+    if mode == 1 {
+      guard windowID != nil, let windowPixels else { return nil }
+      pixels = windowPixels
+    } else {
+      guard let screen, let size = mode == 2 ? area?.size : screen.frame.size else { return nil }
+      pixels = CGSize(width: size.width * screen.backingScaleFactor,
+                      height: size.height * screen.backingScaleFactor)
+    }
+    let size = Self.outputSize(pixels, limit: limit)
+    return "\(Int(size.width)) × \(Int(size.height)) px"
+  }
   var exampleDisplay: String?
   var sourceLabel: String {
     if let exampleDisplay { return exampleDisplay }
@@ -120,7 +155,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     if busy { return "Selecting…" }
     switch phase {
     case 1: return "Starting…"
-    case 2: return "Stop   \(clock)"
+    case 2: return "Stop"
     case 3: return "Saving…"
     default: return "Record"
     }
@@ -183,6 +218,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
                   self.windowID = w.windowID
                   self.ownerPID = w.owningApplication?.processID
                   self.windowName = name
+                  let scale = CGFloat(SCContentFilter(desktopIndependentWindow: w).pointPixelScale)
+                  self.windowPixels = CGSize(width: w.frame.width * scale, height: w.frame.height * scale)
                 }
               )
             })
@@ -191,10 +228,12 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     } else {
       let displays = NSScreen.screens
       let set: (NSScreen) -> Void = { s in
-        self.screenID = s.displayID
-        self.area = nil
-        self.objectWillChange.send()
-        if self.mode == 2 { self.pickArea(s) }
+        if self.mode == 2 { self.pickArea(s); return }
+        if self.screenID != s.displayID {
+          self.screenID = s.displayID
+          self.area = nil
+          self.objectWillChange.send()
+        }
       }
       if mode == 2, displays.count == 1, let s = displays.first {
         set(s)
@@ -216,11 +255,14 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     w.hasShadow = false
     w.isReleasedWhenClosed = false
     let v = AreaPicker(frame: NSRect(origin: .zero, size: screen.frame.size))
+    v.scale = screen.backingScaleFactor
+    v.limit = limit
+    let display = screen.displayID
     v.finish = { [weak self] rect in
       guard let self else { return }
       self.overlay?.orderOut(nil)
       self.overlay = nil
-      self.area = rect
+      self.commitArea(rect, on: display)
       self.busy = false
       self.show()
     }
@@ -229,6 +271,12 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     window?.orderOut(nil)
     w.makeKeyAndOrderFront(nil)
     w.makeFirstResponder(v)
+  }
+  func commitArea(_ rect: CGRect?, on display: CGDirectDisplayID) {
+    // Escape or a too-small drag leaves the previous source intact.
+    guard let rect else { return }
+    screenID = display
+    area = rect
   }
   func show() {
     #if !SELF_TEST
@@ -263,17 +311,18 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     permissions = false
     pendingRelease = false
     saveOptions()
-    let date = DateFormatter()
-    date.locale = Locale(identifier: "en_US_POSIX")
-    date.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-    guard let path = rr_begin(core, date.string(from: Date())) else {
+    guard let path = rr_begin(core, stamp.string(from: Date())) else {
       report(Failure("Could not create a file. Check free space and write permissions."))
       return
     }
     currentFile = URL(fileURLWithPath: String(cString: path))
+    let attempt = currentFile
     phase = rr_phase(core)
     Task { @MainActor in
-      do { try await beginCapture() } catch { fail(error) }
+      guard currentFile == attempt, phase == 1 else { return }
+      do { try await beginCapture() } catch {
+        if currentFile == attempt { fail(error) }
+      }
     }
   }
   @MainActor private func content() async throws -> SCShareableContent {
@@ -316,12 +365,14 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
       #endif
       guard let target = candidate else {
         windowID = nil
+        windowPixels = nil
         throw Failure("Window unavailable. Choose another window.")
       }
       canShowCapsule = true
       filter = SCContentFilter(desktopIndependentWindow: target)
       let scale = CGFloat(filter.pointPixelScale)
       pixels = CGSize(width: target.frame.width * scale, height: target.frame.height * scale)
+      windowPixels = pixels
       config.ignoreShadowsSingleWindow = true
     } else {
       guard let display = data.displays.first(where: { $0.displayID == screenID }) else {
@@ -341,9 +392,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
       let scale = CGFloat(filter.pointPixelScale)
       pixels = CGSize(width: rect.width * scale, height: rect.height * scale)
     }
-    let packed = rr_size(UInt32(pixels.width), UInt32(pixels.height), UInt32(limit))
-    config.width = Int(packed >> 32)
-    config.height = Int(packed & 0xffff_ffff)
+    let size = Self.outputSize(pixels, limit: limit)
+    config.width = Int(size.width)
+    config.height = Int(size.height)
     config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
     config.queueDepth = 4
     config.showsCursor = cursor
@@ -376,21 +427,28 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
       guard output === sender, rr_started(core) else { return }
       timeout?.cancel()
       phase = rr_phase(core)
-      tick()
+      status?.button?.toolTip = "Stop recording"
       presentCapsule()
-      timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-        self?.tick()
-      }
+      tick()
+      let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+      clock.tolerance = 0.08
+      RunLoop.main.add(clock, forMode: .common)
+      timer = clock
       if pendingRelease || quitAfter { stop() }
     }
   }
   func tick() {
-    let n = output?.recordedFileSize ?? 0
-    written = n > 0 ? ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file) : ""
+    guard phase == 2, capsule != nil || status?.button != nil else { return }
     let t = rr_elapsed(core)
-    clock = String(format: "%02lld:%02lld", t / 60, t % 60)
-    status?.button?.title = " ◼ " + clock
-    status?.button?.toolTip = "Stop recording"
+    let clock = String(format: "%02lld:%02lld", t / 60, t % 60)
+    if let button = status?.button {
+      let title = " ◼ " + clock
+      if button.title != title { button.title = title }
+    }
+    guard capsule != nil else { return }
+    let bytes = output?.recordedFileSize ?? 0
+    let size = bytes > 0 ? ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) : ""
+    meter.update(clock: clock, written: size)
   }
   func stop() {
     guard let s = stream, rr_stop(core) else { return }
@@ -460,11 +518,23 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     if copy { copyLast() }
     reset()
   }
-  func copyLast() {
+  func savedFile() -> URL? {
     guard let last, FileManager.default.fileExists(atPath: last.path) else {
-      message = "File not found."
-      return
+      self.last = nil
+      copied = false
+      message = "This clip was moved or deleted."
+      return nil
     }
+    return last
+  }
+  func playLast() {
+    if let file = savedFile(), !NSWorkspace.shared.open(file) { message = "Could not open this clip." }
+  }
+  func revealLast() {
+    if let file = savedFile() { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+  }
+  func copyLast() {
+    guard let last = savedFile() else { return }
     let board = NSPasteboard.general
     board.clearContents()
     copied = board.writeObjects([last as NSURL])
@@ -491,6 +561,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamDelegate, SCRecordingO
     timer = nil
     stream = nil
     output = nil
+    currentFile = nil
     phase = rr_phase(core)
     pendingRelease = false
     shortcutHeld = false

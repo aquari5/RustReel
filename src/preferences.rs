@@ -110,16 +110,25 @@ impl Preferences {
             .map(|(key, value)| format!("\"{key}\":{value}"))
             .collect::<Vec<_>>()
             .join(",");
+        // Avoid an extra flush and rename on removable media when nothing
+        // changed. Compare the canonical bytes so stale fields are still removed.
+        let path = folder.join("RustReel.json");
+        let bytes = format!("{{{fields}}}\n");
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+            && fs::read(&path).is_ok_and(|existing| existing == bytes.as_bytes())
+        {
+            return Ok(());
+        }
         let temp = folder.join(format!(".RustReel-{}.tmp", std::process::id()));
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temp)?;
         let result = (|| {
-            writeln!(file, "{{{fields}}}")?;
+            file.write_all(bytes.as_bytes())?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&temp, folder.join("RustReel.json"))
+            fs::rename(&temp, path)
         })();
         if result.is_err() {
             let _ = fs::remove_file(temp);
