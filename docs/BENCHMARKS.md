@@ -1,12 +1,53 @@
 # Desktop recording benchmarks
 
+## Compact toolbar preview · 28 December 2026
+
+[Desktop checks](https://github.com/aquari5/RustReel/actions/runs/52374242151) tested [2117e9c](https://github.com/aquari5/RustReel/commit/2117e9c6c2b4706b2dc9d2725815d366fba937a7) on Windows and Ubuntu x64. These are measurements of the preview branch. [Testing instructions](TESTING.md) cover the fixtures and commands.
+
+### Linux recording with two audio sources
+
+The same X11 runner recorded a virtual 1920 × 1080 display at 60 fps with system and microphone test tones. We alternated the x264 settings and took the median of three five-second trials per setting. CPU is process time divided by recording time, with 100% equal to one logical core.
+
+| Live x264 preset | Process CPU | File fps | Finalize (ms) | File size (kB) |
+|---|---:|---:|---:|---:|
+| Previous, veryfast | 118.6% | 60.0 | 48.9 | 276.8 |
+| Current, superfast | 104.6% | 60.0 | 38.9 | 290.2 |
+
+The recorder used **11.8% less CPU** and the median file grew by 4.9%. GStreamer reported zero dropped or duplicated frames across all six trials. The frame count does not establish how many distinct images the desktop rendered. This test used X11. Wayland performance remains unmeasured for this build.
+
+A separate test fed each preset the same 120 synthetic frames at 1080p60. It measured process CPU for reading, converting, encoding and muxing those frames. Each row gives the median of three runs. FFmpeg decoded each file and compared it with the uncompressed I420 reference. Higher SSIM means greater similarity.
+
+| x264 preset | CPU ms per frame | SSIM | Size (MB) |
+|---|---:|---:|---:|
+| veryfast | 26.75 | 0.997607 | 3.351 |
+| superfast | 20.02 | 0.997061 | 3.396 |
+| ultrafast | 14.52 | 0.995318 | 3.482 |
+
+The live encoder uses superfast at or above 1920 × 1080 × 60 output pixels per second. Lower rates and size-limited exports continue to use veryfast.
+
+### Windows scaling and capture
+
+| Input → output | General bilinear (ms) | Optimized (ms) | Speedup |
+|---|---:|---:|---:|
+| 3840 × 2160 → 1280 × 720 | 3.1191 | 0.3649 | 8.55× |
+| 3840 × 2160 → 1920 × 1080 | 6.8610 | 2.8662 | 2.39× |
+| 3840 × 2160 → 2560 × 1440 | 12.1933 | 5.1225 | 2.38× |
+| 2560 × 1440 → 1280 × 720 | 3.0331 | 0.6310 | 4.81× |
+| 1920 × 1080 → 1280 × 720 | 3.0422 | 1.2812 | 2.37× |
+
+The CPU benchmark measures resizing alone. Median times cover 15 samples per path after three warm-ups. Output matched byte for byte in all five cases. The new 3:1 path uses the exact center of each 3 × 3 block. An [earlier run](https://github.com/aquari5/RustReel/actions/runs/52373315874) measured 10.93× on that path, illustrating variation between runners.
+
+Actual Windows capture produced median rates of 20.2 fps for the window and 23.7 fps for the region on the final virtual desktop. Sustained 60 fps capture on physical Windows hardware remains unverified.
+
+## Earlier measurements · 26 December 2026
+
 These measurements predate the compact toolbar. The [toolbar checks](https://github.com/aquari5/RustReel/actions/runs/52025508419) cover the newer interface.
 
 The [x64 workflow](https://github.com/aquari5/RustReel/actions/runs/52019387641) tested commit [00f6d06](https://github.com/aquari5/RustReel/commit/00f6d065e02c7e94cbe28557738c60af1418f813) on 26 December 2026. A separate ARM64 VM ran both X11 and Wayland with the same application code. The [42 capture measurements](benchmarks.csv) include the 30 repeated benchmark trials and the shorter functional checks. [Testing instructions](TESTING.md) explain how to reproduce the runs.
 
 **What the measurements show.** The Ubuntu X11 runner wrote 1080p60 with system and microphone audio in three trials. At 60 fps, the Windows virtual desktop delivered only 91–96 capture callbacks in about four seconds. The MP4s averaged 22.4–23.9 fps. A separate Windows test fed 300 generated 1080p60 frames to the encoder and decoded the resulting five-second MP4. Actual capture at 60 fps on a Windows PC remains unverified.
 
-## Recording results
+### Recording results
 
 Each cell is the median of three trials. Start and save times are milliseconds. File sizes are decimal kB. Working set or resident memory is in MiB. CPU is expressed as a percentage of one logical CPU, so 122% means roughly 1.22 cores. Each source and system had a different workload.
 
@@ -29,7 +70,7 @@ Each cell is the median of three trials. Start and save times are milliseconds. 
 - **Linux measurements** cover GTK, capture and encoding CPU time inside the adapter. Resident memory adds samples of the Rust test parent and the adapter every 50 ms, including shared pages. The fixture, sound generators, decoding checks, compositor and audio server are separate processes. Repeated recordings share one application process. In particular, the X11 runs retained substantial memory between clips.
 - **Timing** starts with a record command and ends at the recorder's active state. For a preselected region or portal stream this excludes user selection and authorization. Save time ends when the file is ready. Benchmark trials had no size cap. These short virtual-machine tests provide no comparison with OBS or other recorders.
 
-## Sound, file integrity and size limits
+### Sound, file integrity and size limits
 
 | Test | Source | Target | Result | Export timing |
 |---|---:|---:|---:|---:|
@@ -41,7 +82,7 @@ The first Windows export exceeded 5 MB. The second pass reduced the pixel rate, 
 
 The Linux harness supplied distinct 440 and 880 Hz tones on the virtual output and microphone, checked their presence or absence in decoded PCM, and checked a video-only result. The largest measured gap between audio and video track start timestamps was 57.3 ms. Acoustic latency was outside the test. Physical Windows audio endpoints were unavailable. The Windows suite checked stereo PCM, AAC, timeline mixing, silence gaps and file playback by decoding, without observing a physical microphone or WASAPI loopback session.
 
-## Interpreting the raw rows
+### Interpreting the raw rows
 
 `bench` identifies repeated trials. Empty cells mean the measurement did not apply. Windows reports `received` callbacks, `limited` callbacks filtered for the selected rate and `skipped` replacements of a pending frame. A callback at shutdown can fall outside the saved interval. Linux reports GStreamer `dropped` and `duplicated` counts. `skew_ms` is the absolute difference between stream start times. File sizes are in bytes. The share rows report the original file and `share_bytes` independently.
 

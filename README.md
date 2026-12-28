@@ -10,7 +10,7 @@
 
 **RustReel is a local screen recorder for short clips.** Show a bug, a design change or a quick walkthrough. Record a window, stop, then paste the MP4 into a chat or issue that accepts files. RustReel keeps the recording on your computer. It has no accounts, upload service or analytics.
 
-**Toolbar preview.** This branch includes the compact recording bar for macOS, Windows and Linux. The published alpha still has the previous interface. [Capture benchmarks](docs/BENCHMARKS.md) were collected before the toolbar update.
+**Toolbar preview.** This branch includes the compact recording bar for macOS, Windows and Linux. The published alpha still has the previous interface. [Preview benchmarks](docs/BENCHMARKS.md) cover Linux recording, encoder quality and Windows resizing.
 
 [Download the alpha](https://github.com/aquari5/RustReel/releases) · [Build from source](docs/BUILD.md) · [Report a bug](https://github.com/aquari5/RustReel/issues/new)
 
