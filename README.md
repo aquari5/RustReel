@@ -10,9 +10,17 @@
 
 **RustReel is a local screen recorder for short clips.** Show a bug, a design change or a quick walkthrough. Record a window, stop, then paste the MP4 into a chat or issue that accepts files. RustReel keeps the recording on your computer. It has no accounts, upload service or analytics.
 
-**Toolbar preview.** This branch includes the compact recording bar for macOS, Windows and Linux. The published alpha still has the previous interface. [Preview benchmarks](docs/BENCHMARKS.md) cover Linux recording, encoder quality and Windows resizing.
+## Download RustReel 0.1.0 Alpha 2
 
-[Download the alpha](https://github.com/aquari5/RustReel/releases) · [Build from source](docs/BUILD.md) · [Report a bug](https://github.com/aquari5/RustReel/issues/new)
+The compact recording bar is available on all three platforms. Extract the archive into a writable folder and keep your existing `Recordings` folder when upgrading.
+
+| Download | Requirements |
+| --- | --- |
+| [macOS · Apple silicon](https://github.com/aquari5/RustReel/releases/download/v0.1.0-alpha.2/RustReel-macOS-arm64.zip) | macOS 15 or later. Ad hoc signed, without Apple notarization. |
+| [Windows · x64](https://github.com/aquari5/RustReel/releases/download/v0.1.0-alpha.2/RustReel-Windows-x64.zip) | Windows 11 with Graphics Capture and the [media and runtime components](docs/BUILD.md#windows). Unsigned executable. |
+| [Linux · x64](https://github.com/aquari5/RustReel/releases/download/v0.1.0-alpha.2/RustReel-Linux-x64.tar.gz) | Install the [GTK and GStreamer dependencies](docs/BUILD.md#linux) first. Wayland capture requires a desktop portal. |
+
+[Release notes and checksums](https://github.com/aquari5/RustReel/releases/tag/v0.1.0-alpha.2) · [Build from source](docs/BUILD.md) · [Benchmarks](docs/BENCHMARKS.md) · [Report a bug](https://github.com/aquari5/RustReel/issues/new)
 
 ## Your first clip
 
@@ -31,7 +39,7 @@
 <p align="center">
   <img src="docs/done.png" width="644" alt="Saved clip on macOS with playback, clipboard, Finder and dismiss controls">
 </p>
-<p align="center"><em>macOS preview with example clip details</em></p>
+<p align="center"><em>macOS toolbar with example clip details</em></p>
 
 <details>
 <summary>Windows and Linux toolbars</summary>

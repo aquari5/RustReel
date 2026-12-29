@@ -31,11 +31,11 @@ The macOS window test recorded a synthetic 1920 × 1080 animation for about 2.2 
 
 The 440 kB target is test-only. Compression is lossy. These examples verify file size, duration, frame count and audio track presence. They do not measure visual fidelity or performance relative to other recorders.
 
-## Windows and Linux preview
+## Windows and Linux
 
 The [toolbar verification run](https://github.com/aquari5/RustReel/actions/runs/52025508419) passed on Windows x64 and Ubuntu x64 with X11. The new toolbar has not been exercised on a Wayland compositor.
 
-[Desktop checks](../.github/workflows/desktop.yml) runs the Windows and Linux preview tests on disposable x64 hosts. [Benchmark results](BENCHMARKS.md) include frame counts, timings, file sizes, CPU and memory. No real desktop or microphone samples are committed or uploaded.
+[Desktop checks](../.github/workflows/desktop.yml) runs the Windows and Linux integration tests on disposable x64 hosts. [Benchmark results](BENCHMARKS.md) include frame counts, timings, file sizes, CPU and memory. No real desktop or microphone samples are committed or uploaded.
 
 ### Windows
 
@@ -45,7 +45,7 @@ The native tests create an opaque animated test window, capture the window and a
 cargo test --locked --manifest-path windows/Cargo.toml
 ```
 
-The default command omits desktop capture. Use the branch workflow for the interactive Windows tests. The synthetic media-only test can also run separately on a Windows machine with Media Foundation.
+The default command omits desktop capture. Use the Desktop checks workflow for the interactive Windows tests. The synthetic media-only test can also run separately on a Windows machine with Media Foundation.
 
 ```powershell
 cargo test --release --locked --manifest-path windows/Cargo.toml native_media -- --ignored --nocapture
